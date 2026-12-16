@@ -1,0 +1,12 @@
+[profile.default]
+src = "contracts"
+test = "test-forge"
+script = "script"
+libs = []
+solc_version = "0.8.27"
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 200
+
+[rpc_endpoints]
+bsc_testnet = "https://data-seed-prebsc-1-s1.binance.org:8545"
