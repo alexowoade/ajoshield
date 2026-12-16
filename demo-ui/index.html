@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AjoShield — the savings circle where need stays private</title>
+<meta name="description" content="Sealed-bid ajo savings circle on BNB Chain with Zama FHE. Losing bids stay sealed forever.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">AjoShield</div>
+  <div class="badge-demo" role="status">DEMO MODE — not live yet</div>
+  <button id="connectBtn" class="btn btn-ghost" type="button">Connect wallet</button>
+</header>
+
+<main>
+  <section class="hero">
+    <p class="kicker">Ajo in Lagos · tanda in Texas · sou-sou in Toronto · pardner in London</p>
+    <h1>The savings circle where need stays private.</h1>
+    <p class="pain">Every month, millions of people pool money with people they trust and take turns receiving the pot. But in a normal circle, everyone sees who is desperate. Ask to take the pot early and the whole group learns your business.</p>
+    <p class="pain">AjoShield seals that moment. You bid the discount you accept to take the pot now. The highest bid wins, the discount is shared back, and <strong>losing bids stay sealed forever</strong>. Nobody learns who needed money urgently, or how urgently.</p>
+    <p class="memorable">Same circle, same private need.</p>
+    <p class="honest-note">Honest status: contract and bot runner are built and tested. This page is a demo skeleton. It goes live on BSC testnet after deployment on 21 Dec 2026 and Zama SDK wiring after the 22 Dec workshop. Nothing on this page is a live chain result yet.</p>
+  </section>
+
+  <section class="panel" id="live-touch">
+    <h2>Try the flow <span class="tag">demo skeleton</span></h2>
+    <p>When live, this creates a fresh circle just for you: you plus three bots, clean Round 0, no judge before you in the way. Today each step runs the state machine locally with sample data, labelled as such.</p>
+
+    <ol class="steps" id="steps">
+      <li data-step="connect"><span class="step-dot">1</span><div><strong>Connect wallet</strong><p id="connectStatus">Not connected. Real wallet detection, BSC testnet (chain 97) switch request. No fake success.</p></div></li>
+      <li data-step="create"><span class="step-dot">2</span><div><strong>Create my circle</strong><p id="createStatus">Bot runner deploys a fresh AjoShield and bonds three bots. Backend endpoint is a placeholder until January hosting.</p><button id="createBtn" class="btn" type="button" disabled>Create my circle</button></div></li>
+      <li data-step="faucet"><span class="step-dot">3</span><div><strong>Faucet + bond</strong><p>Test token faucet, deposit, post your encrypted bond. A short month later is silently covered from this bond.</p><button id="faucetBtn" class="btn" type="button" disabled>Faucet and post bond (demo)</button></div></li>
+      <li data-step="bid"><span class="step-dot">4</span><div><strong>Sealed bid</strong><p>Pot is 400 (4 × 100). Slide the discount you accept to take it now. Your bid is encrypted; peers see only a ciphertext handle.</p>
+        <label class="slider-label" for="bidSlider">My discount bid: <output id="bidOut">40</output> — I would receive <output id="receiveOut">360</output></label>
+        <input id="bidSlider" type="range" min="0" max="120" value="40" step="1">
+        <button id="bidBtn" class="btn" type="button" disabled>Submit sealed bid (demo)</button></div></li>
+      <li data-step="settle"><span class="step-dot">5</span><div><strong>Settle round</strong><p>One encrypted settlement. Every member's claimable balance updates; only the winner's jumps. Outsiders see only <code>roundSettled</code> and the public pot-full proof.</p><button id="settleBtn" class="btn" type="button" disabled>Settle round (demo)</button></div></li>
+    </ol>
+    <p class="log" id="flowLog" aria-live="polite"></p>
+  </section>
+
+  <section class="grid">
+    <article class="panel">
+      <h2>Peek at peers <span class="tag">sample handles</span></h2>
+      <p>This is all anyone sees of the other members' bids. Try to decrypt one.</p>
+      <ul class="handles" id="peerHandles"></ul>
+      <p class="log" id="peekLog" aria-live="polite"></p>
+      <p class="small">Why it fails: bids carry no member ACL at all, not even for their own submitter. Our ACL denial test reads the raw storage handle and proves decryption is denied to peer, outsider, and submitter.</p>
+    </article>
+
+    <article class="panel">
+      <h2>Decrypt my payout <span class="tag">demo</span></h2>
+      <p>Only you can decrypt your own claimable balance. In the live version this is a signed user-decryption through the Zama relayer.</p>
+      <button id="decryptBtn" class="btn" type="button" disabled>Decrypt my payout (demo)</button>
+      <p class="log" id="decryptLog" aria-live="polite">Settle a round first.</p>
+    </article>
+
+    <article class="panel">
+      <h2>Public proof: pot full <span class="tag">demo</span></h2>
+      <p>One thing is public by design: proof the pot filled, via <code>makePubliclyDecryptable</code> and on-chain signature check. Amounts and winner stay sealed.</p>
+      <p class="log" id="potLog">No round settled yet in this demo session.</p>
+    </article>
+  </section>
+
+  <section class="panel">
+    <h2>How it works</h2>
+    <div class="mech">
+      <article><h3>Sealed bids</h3><p>Discount bid = interest. Shared-back discount = dividend. Pot = credit. Bond = collateral. Losing bids never open.</p></article>
+      <article><h3>Silent bond auto-cover</h3><p>Contribute short and the contract tops up from your encrypted bond. The round clears, nobody knows who had a rough month, until a bond exhausts.</p></article>
+      <article><h3>Oblivious payout</h3><p>Settlement credits everyone in one transaction; only the winner's balance jumps. No public winner, no plaintext finalize step.</p></article>
+      <article><h3>Cycle-end dividends</h3><p>Dividend shares accrue encrypted and unlock only after the final round, so nobody back-calculates a round's winning discount.</p></article>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Who can decrypt what</h2>
+    <table class="acl">
+      <thead><tr><th>Handle</th><th>You</th><th>Peers</th><th>Public</th></tr></thead>
+      <tbody>
+        <tr><td>Your bond / deposit / claimable</td><td>yes, own only</td><td>no</td><td>no</td></tr>
+        <tr><td>Accrued dividend</td><td>after final round</td><td>no</td><td>no</td></tr>
+        <tr><td>Sealed bids</td><td><strong>nobody</strong></td><td>no</td><td>no</td></tr>
+        <tr><td>Who already won</td><td><strong>nobody</strong></td><td>no</td><td>no</td></tr>
+        <tr><td>Pot-full proof</td><td>yes</td><td>yes</td><td>yes, by design</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="panel">
+    <h2>Honest limits</h2>
+    <ul class="limits">
+      <li>Addresses, membership, timing, and the fixed contribution target are public. Zama encrypts amounts and balances, not addresses.</li>
+      <li>The winner knows they won. Social inference inside a small circle is out of scope.</li>
+      <li>Aggregate dividend at cycle end hints a little if only one member ever bid desperately. Individual rounds stay sealed.</li>
+      <li>Withdrawal timing can partly leak; chunked withdrawals help, they do not erase it.</li>
+      <li>The bond caps default after an early win; it does not eliminate it. Reputation still matters, as in real ajo.</li>
+      <li>Test token is open-faucet by design for judges. It is not a real asset.</li>
+    </ul>
+  </section>
+
+  <section class="panel proof">
+    <h2>Proof, not promises</h2>
+    <ul>
+      <li>Code: <a href="https://github.com/alexowoade/ajoshield">github.com/alexowoade/ajoshield</a></li>
+      <li>Contract tests 7/7 and bot-runner tests 16/16, including ACL denial with raw storage handles and a zero-dust conservation invariant (2,000 minted = 2,000 in wallets, exact base unit).</li>
+      <li>Settlement HCU measured under caps for 4, 6, and 8 members; live BSC testnet caps to confirm at the 22 Dec Zama workshop.</li>
+      <li>Deployment: BSC testnet, target 21 Dec 2026. Addresses and BscScan links land here after it happens, not before.</li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  <p>AjoShield · BNB Chain Privacy Hackathon, Zama track · submit by 16 Jan 2027 00:59 WAT · Demo skeleton, sample data labelled, no live results claimed.</p>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>
