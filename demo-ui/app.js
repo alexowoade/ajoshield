@@ -1,34 +1,26 @@
 'use strict';
 /*
- * AjoShield judge demo UI skeleton (16 Dec 2026).
- * DEMO MODE: no contract is deployed yet (target BSC testnet 21 Dec),
- * the @fhevm/sdk adapter is wired after the 22 Dec Zama workshop, and
- * the bot-runner backend endpoint below is a placeholder. Wallet
- * detection/connection is real; every circle action after that runs a
- * local state machine with sample data, labelled demo in the UI.
- * Nothing here presents sample data as a live chain result.
+ * AjoShield judge demo UI (16 Dec 2026, walletless revision).
+ * DEMO MODE auto-starts as Guest Member #4: no wallet, no tBNB, steps
+ * click through on session state alone. Wallet connection is a real,
+ * non-blocking upgrade for the live version. No contract is deployed
+ * yet (target BSC testnet 21 Dec); the @fhevm/sdk adapter is wired
+ * after the 22 Dec Zama workshop. Sample handles are NOT ciphertexts
+ * and nothing here presents sample data as a live chain result.
+ *
+ * CRITICAL privacy rule, mirroring AjoShield.sol: settle reveals ONLY
+ * roundSettled + potFull. Winner identity / winnerIdx is never
+ * revealed, in demo or live. The visitor learns their outcome only by
+ * decrypting their own claimable balance.
  */
 const CONFIG = {
   chainIdHex: '0x61', // 97 BSC testnet
   chainName: 'BNB Smart Chain Testnet',
   rpcUrl: 'https://data-seed-prebsc-1-s1.binance.org:8545',
-  // Placeholder: January long-lived Node service hosting bot-runner.
-  backendUrl: '/api/create-judge-session',
   pot: 400,
   contribution: 100,
+  guestLabel: 'Guest Member #4 · 0xDemo…0004',
 };
-
-const state = {
-  account: null,
-  step: 'connect', // connect -> create -> faucet -> bid -> settle -> done
-  myBid: 40,
-  settled: false,
-  // Sample bot bids for the demo state machine only. Labelled sample in UI.
-  sampleBotBids: [10, 0, 30],
-};
-
-const $ = (id) => document.getElementById(id);
-const log = (id, msg) => { $(id).textContent = msg; };
 
 function sampleHandle(seed) {
   // Deterministic sample handle for display only. NOT a ciphertext.
@@ -39,24 +31,112 @@ function sampleHandle(seed) {
   return '0x' + (part + part + part + part + part + part + part + part).slice(0, 64);
 }
 
-function renderSteps() {
-  const order = ['connect', 'create', 'faucet', 'bid', 'settle'];
-  const idx = state.step === 'done' ? order.length : order.indexOf(state.step);
+/*
+ * Thin client adapter. The UI talks only to this interface, so the
+ * transport swaps later, not the UI:
+ *   createCircle() / faucetBond() / submitEntry(bid) /
+ *   settleRound() -> { roundSettled, potFull } ONLY /
+ *   decryptOwn() -> { claimable }
+ * DemoAjoClient is active today. LiveBscAjoClient drops into the same
+ * UI once deployment (21 Dec) and @fhevm/sdk 0.14.9 verification
+ * (22 Dec workshop) land; until then it throws honestly.
+ */
+class DemoAjoClient {
+  constructor(session) {
+    this.session = session;
+    // Sample bot bids for the demo state machine only. Labelled sample
+    // in the UI; never shown to the visitor as values.
+    this.sampleBotBids = [10, 0, 30];
+    this.myBid = null;
+    this.myClaimable = null;
+  }
+  async createCircle() {
+    return { members: ['Guest Member #4', 'bot1', 'bot2', 'bot3'], sample: true };
+  }
+  async faucetBond() {
+    return { bonded: ['Guest Member #4', 'bot1', 'bot2', 'bot3'], sample: true };
+  }
+  async submitEntry(bid) {
+    this.myBid = bid;
+    return {
+      handle: sampleHandle('you-session-' + this.session),
+      entries: 4,
+      // Scripted sample scenario, narrator view only: one bot
+      // contributed short and its bond silently auto-covered the gap.
+      // On chain, peers would see only PAID; nobody learns who.
+      sampleAutoCover: true,
+      sample: true,
+    };
+  }
+  async settleRound() {
+    // Brief simulated KMS signature check for the PUBLIC potFull
+    // proof only. No winner, no winning discount, leaves this method.
+    await new Promise((r) => setTimeout(r, 500));
+    const winBid = Math.max(this.myBid, ...this.sampleBotBids);
+    const iWon = this.myBid > 0 && this.myBid > Math.max(...this.sampleBotBids);
+    const remainder = winBid % 3; // zero-dust: remainder returns to winner
+    this.myClaimable = iWon ? CONFIG.pot - winBid + remainder : 0;
+    return { roundSettled: true, potFull: true, sample: true };
+  }
+  async decryptOwn() {
+    return { claimable: this.myClaimable, sample: true };
+  }
+}
+
+class LiveBscAjoClient {
+  notWired() {
+    throw new Error('Live mode is not wired yet: BSC testnet deployment targets 21 Dec 2026 and the @fhevm/sdk adapter is verified at the 22 Dec Zama workshop. Demo mode stays fully clickable.');
+  }
+  async createCircle() { this.notWired(); }
+  async faucetBond() { this.notWired(); }
+  async submitEntry() { this.notWired(); }
+  async settleRound() { this.notWired(); }
+  async decryptOwn() { this.notWired(); }
+}
+
+const state = {
+  mode: 'demo', // 'demo' | 'live' — live is a stub until 21/22 Dec
+  account: null, // optional wallet; never gates the demo
+  phase: 'idle', // idle -> created -> bonded -> submitted -> settled -> decrypted
+  session: 1,
+  client: null,
+};
+state.client = new DemoAjoClient(state.session);
+
+const $ = (id) => document.getElementById(id);
+const log = (id, msg) => { $(id).textContent = msg; };
+const short = (addr) => (addr ? addr.slice(0, 6) + '…' + addr.slice(-4) : '');
+
+const PHASE_ORDER = ['idle', 'created', 'bonded', 'submitted', 'settled', 'decrypted'];
+const STEP_FOR_PHASE = { idle: 'create', created: 'faucet', bonded: 'bid', submitted: 'settle', settled: 'decrypt', decrypted: 'decrypt' };
+
+function render() {
+  const idx = PHASE_ORDER.indexOf(state.phase);
+  const activeStep = STEP_FOR_PHASE[state.phase];
+  const stepOrder = ['create', 'faucet', 'bid', 'settle', 'decrypt'];
   document.querySelectorAll('#steps li').forEach((li) => {
-    const i = order.indexOf(li.dataset.step);
-    li.classList.toggle('done', i < idx);
-    li.classList.toggle('active', i === idx);
+    const i = stepOrder.indexOf(li.dataset.step);
+    const a = stepOrder.indexOf(activeStep);
+    li.classList.toggle('done', i < a || state.phase === 'decrypted');
+    li.classList.toggle('active', li.dataset.step === activeStep && state.phase !== 'decrypted');
   });
-  $('createBtn').disabled = state.step !== 'create';
-  $('faucetBtn').disabled = state.step !== 'faucet';
-  $('bidBtn').disabled = state.step !== 'bid';
-  $('settleBtn').disabled = state.step !== 'settle';
-  $('decryptBtn').disabled = !state.settled;
+  const gate = (btn, hint, enabled, hintText) => {
+    $(btn).disabled = !enabled;
+    $(hint).textContent = enabled ? '' : hintText;
+  };
+  gate('createBtn', 'createHint', state.phase === 'idle', 'Circle already created');
+  gate('faucetBtn', 'faucetHint', state.phase === 'created', idx < 1 ? 'Create circle first' : 'Bond already posted');
+  gate('bidBtn', 'bidHint', state.phase === 'bonded', idx < 2 ? 'Lock bond first' : 'Bid already sealed');
+  gate('settleBtn', 'settleHint', state.phase === 'submitted', idx < 3 ? 'Submit bid first' : 'Round already settled');
+  gate('decryptBtn', 'decryptHint', state.phase === 'settled', state.phase === 'decrypted' ? 'Already decrypted' : 'Settle round first');
+  gate('resetBtn', 'resetHint', state.phase === 'settled' || state.phase === 'decrypted', 'Finish a round first');
+  $('bidSlider').disabled = state.phase !== 'bonded' && state.phase !== 'idle' && state.phase !== 'created';
 }
 
 async function connectWallet() {
+  // Optional upgrade only. Failure here never blocks the guest demo.
   if (!window.ethereum) {
-    log('connectStatus', 'No wallet found in this browser. Install MetaMask (or open in a wallet browser), then try again. Nothing was faked.');
+    log('walletStatus', 'Wallet: none found in this browser. That is fine — the guest demo needs no wallet. Live signing later will need MetaMask (or a wallet browser) on BSC testnet (97). Nothing was faked.');
     return;
   }
   try {
@@ -64,12 +144,9 @@ async function connectWallet() {
     state.account = accounts[0];
     const chainId = await window.ethereum.request({ method: 'eth_chainId' });
     if (chainId !== CONFIG.chainIdHex) {
-      log('connectStatus', 'Connected ' + short(state.account) + ' — requesting switch to BSC testnet (97)…');
+      log('walletStatus', 'Wallet: connected ' + short(state.account) + ' — requesting switch to BSC testnet (97)…');
       try {
-        await window.ethereum.request({
-          method: 'wallet_switchEthereumChain',
-          params: [{ chainId: CONFIG.chainIdHex }],
-        });
+        await window.ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: CONFIG.chainIdHex }] });
       } catch (switchErr) {
         if (switchErr && switchErr.code === 4902) {
           await window.ethereum.request({
@@ -85,75 +162,95 @@ async function connectWallet() {
         } else { throw switchErr; }
       }
     }
-    $('connectBtn').textContent = short(state.account);
-    log('connectStatus', 'Connected ' + short(state.account) + ' on BSC testnet. Demo mode: no transaction will be sent from this skeleton.');
-    if (state.step === 'connect') state.step = 'create';
+    $('connectBtn').textContent = short(state.account) + ' (BSC Testnet 97)';
+    log('walletStatus', 'Wallet: connected ' + short(state.account) + ' on BSC testnet. Live signing is not wired until 21 Dec deploy + 22 Dec SDK check, so the guest demo continues unchanged and no transaction will be sent.');
   } catch (err) {
-    log('connectStatus', 'Wallet connection failed or was rejected: ' + (err && err.message ? err.message : err));
+    log('walletStatus', 'Wallet: connection failed or was rejected (' + (err && err.message ? err.message : err) + '). The guest demo is unaffected.');
   }
-  renderSteps();
 }
-
-function short(addr) { return addr ? addr.slice(0, 6) + '…' + addr.slice(-4) : ''; }
 
 async function createCircle() {
-  log('createStatus', 'Requesting a fresh circle from the bot runner…');
-  try {
-    // Placeholder endpoint. Until the January backend exists this fails
-    // honestly and we fall through to the labelled demo state machine.
-    const res = await fetch(CONFIG.backendUrl, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ judge: state.account }),
-    });
-    if (!res.ok) throw new Error('backend returned ' + res.status);
-    const data = await res.json();
-    log('createStatus', 'Circle created at ' + data.ajoAddress + ' (live backend response).');
-  } catch (err) {
-    log('createStatus', 'Backend not hosted yet (' + err.message + '). Continuing in DEMO MODE with sample data: fresh circle [you, bot1, bot2, bot3], bots bonded. No chain transaction happened.');
-  }
-  state.step = 'faucet';
-  renderSteps();
+  const r = await state.client.createCircle();
+  state.phase = 'created';
+  log('createStatus', 'DEMO circle created: [' + r.members.join(', ') + '], Round 0, clean session #' + state.session + '. No chain transaction happened; live version deploys a fresh AjoShield per judge via the bot runner.');
+  log('flowLog', 'DEMO: circle ready. Next, faucet and post your bond.');
+  log('potLog', 'Idle — circle created. 0 of 4 sealed entries.');
+  render();
 }
 
-function faucetBond() {
-  log('flowLog', 'DEMO: faucetMint(you, 450) → confidentialTransferAndCall deposit → postBondFromDeposit. Bond posted (sample). Circle active, Round 0 open.');
-  state.step = 'bid';
+async function faucetBond() {
+  await state.client.faucetBond();
+  state.phase = 'bonded';
+  log('flowLog', 'DEMO: faucetMint(guest, 450) → confidentialTransferAndCall deposit → postBondFromDeposit. All 4 members BONDED (sample), circle Active, Round 0 open. Now slide your sealed bid.');
   renderPeers();
-  renderSteps();
+  render();
 }
 
-function submitBid() {
-  state.myBid = Number($('bidSlider').value);
-  log('flowLog', 'DEMO: sealed bid submitted. Peers see only handle ' + sampleHandle('you') + ' (sample handle, not a ciphertext). Bots submit their sealed bids too; participation reveals nothing.');
-  state.step = 'settle';
-  renderSteps();
+async function submitBid() {
+  const bid = Number($('bidSlider').value);
+  const r = await state.client.submitEntry(bid);
+  state.phase = 'submitted';
+  log('flowLog', 'DEMO: sealed bid submitted. Peers see only handle ' + r.handle + ' (sample handle, not a ciphertext). 4 of 4 sealed entries in; participation reveals nothing. ' +
+    'Sample scenario (narrator view only): one member contributed short this round and their encrypted bond silently auto-covered the gap — peers see only PAID, pot stays full, nobody learns who had a rough month.');
+  log('potLog', '4 of 4 sealed entries submitted (demo). Settle to reveal the public pot-full proof — and nothing else.');
+  render();
 }
 
-function settle() {
-  const bids = [state.myBid, ...state.sampleBotBids];
-  const winBid = Math.max(...bids);
-  const iWon = state.myBid === winBid && state.myBid > 0;
-  const remainder = winBid % 3;
-  const payout = CONFIG.pot - winBid + remainder;
-  state.settled = true;
-  state.demoPayout = iWon ? payout : 0;
-  state.step = 'done';
-  log('flowLog', 'DEMO settleRound complete. Sample outcome: winning discount ' + winBid + ', payout ' + payout + ' credited obliviously. On chain, outsiders would see only roundSettled + potFull proof; winner identity stays sealed.');
-  log('potLog', 'DEMO potFull proof: pot filled = true (sample). Live version verifies the relayer cleartext signature on-chain with FHE.checkSignatures.');
-  log('decryptLog', 'Round settled (demo). You can decrypt your own payout now.');
-  renderSteps();
+async function settle() {
+  $('settleBtn').disabled = true;
+  log('flowLog', 'DEMO: settleRound running… simulated KMS checkSignatures for the public potFull proof only.');
+  const r = await state.client.settleRound();
+  state.phase = 'settled';
+  // Only roundSettled + potFull are revealed. No winner, ever.
+  log('flowLog', 'DEMO: roundSettled = ' + r.roundSettled + ', potFull = ' + r.potFull + '. That is all anyone sees. Every claimable balance updated obliviously; whose jumped stays sealed. Decrypt your own payout to learn your outcome.');
+  log('potLog', 'DEMO potFull proof: pot filled = true (sample). Live version verifies the relayer cleartext signature on-chain with FHE.checkSignatures. Winner and amounts stay sealed.');
+  log('decryptLog', 'Round settled (demo). Decrypt your own payout in Step 5 — only your balance, only for you.');
+  render();
 }
 
-function decryptPayout() {
-  log('decryptLog', 'DEMO user-decryption: your claimable payout is ' + state.demoPayout + ' (sample data). ' +
-    (state.demoPayout > 0 ? 'You took the pot this round; peers cannot see that.' : 'No jump this round; peers cannot tell whether you bid 0 or bid and lost.'));
+async function decryptPayout() {
+  const r = await state.client.decryptOwn();
+  state.phase = 'decrypted';
+  log('decryptLog', 'DEMO user-decryption: your claimable payout is ' + r.claimable + ' (sample data). ' +
+    (r.claimable > 0
+      ? 'You took the pot this round; peers cannot see that, and your losing-bid privacy held either way.'
+      : 'No jump this round; peers cannot tell whether you bid 0 or bid and lost. Your dividend share accrues encrypted and unlocks only after the final round.'));
+  log('flowLog', 'DEMO round complete. Reset the demo circle and replay with a higher or lower urgency bid.');
+  render();
+}
+
+function resetDemo() {
+  state.session += 1;
+  state.phase = 'idle';
+  state.client = new DemoAjoClient(state.session);
+  log('createStatus', 'Idle — fresh circle [Guest Member #4, bot1, bot2, bot3], session #' + state.session + '. When live, the bot runner deploys a fresh AjoShield per judge so nobody inherits a used circle.');
+  log('flowLog', 'Idle — demo circle reset (session #' + state.session + '). Step 1 is clickable now, no wallet needed.');
+  log('peekLog', 'Idle — no peek attempted yet. Pick a peer and try.');
+  log('decryptLog', 'Idle — settle a round first, then decrypt only your own balance.');
+  log('potLog', 'Idle — no round settled yet in this demo session. 0 of 4 sealed entries.');
+  renderPeers();
+  render();
+}
+
+function setMode(mode) {
+  if (mode === 'live') {
+    // Honest stub: explain, stay in demo, never fake a live session.
+    log('modeHint', 'Live mode is not wired yet: BSC testnet deployment targets 21 Dec 2026, @fhevm/sdk adapter verified at the 22 Dec Zama workshop. Staying in demo mode.');
+    log('flowLog', 'Live BSC Testnet is not wired yet (deploy 21 Dec, SDK check 22 Dec). Demo mode remains fully clickable as Guest Member #4.');
+    return;
+  }
+  state.mode = 'demo';
+  $('modeDemoBtn').classList.add('is-on');
+  $('modeDemoBtn').setAttribute('aria-pressed', 'true');
+  $('modeLiveBtn').classList.remove('is-on');
+  $('modeLiveBtn').setAttribute('aria-pressed', 'false');
+  log('modeHint', 'Live signing arrives after 21 Dec deploy + 22 Dec SDK wiring.');
 }
 
 function renderPeers() {
   const names = ['bot1', 'bot2', 'bot3'];
   $('peerHandles').innerHTML = names.map((n) =>
-    '<li><strong>' + n + '</strong> sealed bid handle (sample)<code>' + sampleHandle(n) + '</code>' +
+    '<li><strong>' + n + '</strong> <span class="tag">PAID</span> sealed bid handle (sample)<code>' + sampleHandle(n + '-session-' + state.session) + '</code>' +
     '<button class="btn btn-ghost" type="button" data-peek="' + n + '">Try decrypt</button></li>'
   ).join('');
   document.querySelectorAll('[data-peek]').forEach((b) => {
@@ -170,6 +267,9 @@ function wire() {
   $('bidBtn').addEventListener('click', submitBid);
   $('settleBtn').addEventListener('click', settle);
   $('decryptBtn').addEventListener('click', decryptPayout);
+  $('resetBtn').addEventListener('click', resetDemo);
+  $('modeDemoBtn').addEventListener('click', () => setMode('demo'));
+  $('modeLiveBtn').addEventListener('click', () => setMode('live'));
   const slider = $('bidSlider');
   const sync = () => {
     $('bidOut').textContent = slider.value;
@@ -178,13 +278,20 @@ function wire() {
   slider.addEventListener('input', sync);
   sync();
   renderPeers();
-  renderSteps();
-  if (window.ethereum) {
-    window.ethereum.on && window.ethereum.on('accountsChanged', (a) => {
+  render(); // auto-start: Guest Member #4, Step 1 clickable on arrival
+  if (window.ethereum && window.ethereum.on) {
+    window.ethereum.on('accountsChanged', (a) => {
       state.account = a && a[0] ? a[0] : null;
-      $('connectBtn').textContent = state.account ? short(state.account) : 'Connect wallet';
+      $('connectBtn').textContent = state.account
+        ? short(state.account) + ' (BSC Testnet 97)'
+        : 'Connect wallet (BSC Testnet 97, optional)';
     });
   }
 }
 
 document.addEventListener('DOMContentLoaded', wire);
+
+// Exported for local logic simulation under Node; unused in browser.
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { DemoAjoClient, LiveBscAjoClient, sampleHandle, CONFIG };
+}
