@@ -64,9 +64,33 @@ on-chain potFull verification.
 
 ```sh
 cd demo-ui
-python3 -m http.server 8787
-# open http://127.0.0.1:8787 — click through as Guest Member #4
+node e2e/serve-demo.mjs
+# open http://127.0.0.1:4173 — click through as Guest Member #4
 ```
+
+## E2E tests (Playwright)
+
+Semantic `data-testid` hooks decouple the suite from step numbers
+and copy. The spec enforces: strictly walletless full round
+(create → bond → sealed bid → settle → decrypt own → reset, with
+create enabled / bond disabled at start and after reset), settlement
+reveals only ROUND SETTLED + POT FULL with the winner SEALED and no
+winner identity, Peek at Peers ACL DENIED before and after
+settlement, zero console/page errors, and no badge wrap or
+horizontal overflow at desktop, tablet, and mobile widths.
+
+```sh
+cd demo-ui
+npm install
+npx playwright install chromium
+npm run test:e2e
+```
+
+Playwright serves the static folder itself via the zero-dependency
+`e2e/serve-demo.mjs` (no build step). Set
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to use a system Chromium
+instead of the downloaded one, or `DEMO_BASE_URL` to test an
+already-served copy.
 
 ## January wiring checklist
 

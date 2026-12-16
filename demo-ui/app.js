@@ -104,7 +104,7 @@ const state = {
 state.client = new DemoAjoClient(state.session);
 
 const $ = (id) => document.getElementById(id);
-const log = (id, msg) => { $(id).textContent = msg; };
+const log = (id, msg) => { const el = $(id); const inner = el.querySelector('[data-testid="own-outcome-panel"]'); if (inner) { inner.textContent = msg; } else { el.textContent = msg; } };
 const short = (addr) => (addr ? addr.slice(0, 6) + '…' + addr.slice(-4) : '');
 
 const PHASE_ORDER = ['idle', 'created', 'bonded', 'submitted', 'settled', 'decrypted'];
@@ -203,7 +203,7 @@ async function settle() {
   state.phase = 'settled';
   // Only roundSettled + potFull are revealed. No winner, ever.
   log('flowLog', 'DEMO: roundSettled = ' + r.roundSettled + ', potFull = ' + r.potFull + '. That is all anyone sees. Every claimable balance updated obliviously; whose jumped stays sealed. Decrypt your own payout to learn your outcome.');
-  log('potLog', 'DEMO potFull proof: pot filled = true (sample). Live version verifies the relayer cleartext signature on-chain with FHE.checkSignatures. Winner and amounts stay sealed.');
+  log('potLog', 'ROUND SETTLED · POT FULL — DEMO potFull proof: pot filled = true (sample). Live version verifies the relayer cleartext signature on-chain with FHE.checkSignatures. Winner and amounts stay sealed.');
   log('decryptLog', 'Round settled (demo). Decrypt your own payout in Step 5 — only your balance, only for you.');
   render();
 }
@@ -249,13 +249,17 @@ function setMode(mode) {
 
 function renderPeers() {
   const names = ['bot1', 'bot2', 'bot3'];
-  $('peerHandles').innerHTML = names.map((n) =>
-    '<li><strong>' + n + '</strong> <span class="tag">PAID</span> sealed bid handle (sample)<code>' + sampleHandle(n + '-session-' + state.session) + '</code>' +
-    '<button class="btn btn-ghost" type="button" data-peek="' + n + '">Try decrypt</button></li>'
+  $('peerHandles').innerHTML = names.map((n, i) =>
+    '<li><strong>' + n + '</strong> <span class="tag" data-testid="status-badge" data-badge>PAID</span> sealed bid handle (sample)<code>' + sampleHandle(n + '-session-' + state.session) + '</code>' +
+    '<button class="btn btn-ghost" type="button" data-peek="' + n + '" data-testid="peek-peer-' + (i + 1) + '">Try decrypt</button>' +
+    '<p class="small" data-testid="peek-peer-' + (i + 1) + '-result">Idle — not attempted yet.</p></li>'
   ).join('');
   document.querySelectorAll('[data-peek]').forEach((b) => {
     b.addEventListener('click', () => {
-      log('peekLog', 'ACL DENIED (demo of the real rule): ' + b.dataset.peek + "'s bid has no member ACL — not for you, not for an outsider, not even for " + b.dataset.peek + ' later. Losing bids stay sealed forever.');
+      const msg = 'ACL DENIED (demo of the real rule): ' + b.dataset.peek + "'s bid has no member ACL — not for you, not for an outsider, not even for " + b.dataset.peek + ' later. Losing bids stay sealed forever.';
+      log('peekLog', msg);
+      const result = b.parentElement.querySelector('[data-testid$="-result"]');
+      if (result) result.textContent = msg;
     });
   });
 }

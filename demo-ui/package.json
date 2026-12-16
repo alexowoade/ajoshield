@@ -1,0 +1,13 @@
+{
+  "description": "AjoShield judge demo UI: static HTML, no build step. Playwright e2e only.",
+  "devDependencies": {
+    "@playwright/test": "1.66.0"
+  },
+  "name": "ajoshield-demo-ui",
+  "private": true,
+  "scripts": {
+    "serve": "node e2e/serve-demo.mjs",
+    "test:e2e": "playwright test"
+  },
+  "version": "0.1.0"
+}

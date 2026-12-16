@@ -10,7 +10,7 @@
 <body>
 <header class="topbar">
   <div class="brand">AjoShield</div>
-  <div class="badge-demo" role="status">DEMO MODE — not live yet</div>
+  <div class="badge-demo" role="status" data-testid="demo-mode-badge" data-badge>DEMO MODE — not live yet</div>
   <button id="connectBtn" class="btn btn-ghost" type="button">Connect wallet (BSC Testnet 97, optional)</button>
 </header>
 
@@ -25,7 +25,7 @@
   </section>
 
   <section class="panel" id="live-touch">
-    <h2><span>Try the flow</span> <span class="tag">demo skeleton</span> <span class="tag tag-guest" id="guestTag">Guest Member #4 · 0xDemo…0004</span></h2>
+    <h2><span>Try the flow</span> <span class="tag" data-testid="status-badge" data-badge>demo skeleton</span> <span class="tag tag-guest" id="guestTag" data-testid="status-badge" data-badge>Guest Member #4 · 0xDemo…0004</span></h2>
     <p>No wallet needed. You are <strong>Guest Member #4</strong> in a fresh demo circle with three bots, clean Round 0. Click through in under a minute. Connecting a wallet is an optional upgrade for the live version later; it never blocks this demo.</p>
     <p class="small" id="walletStatus">Wallet: not connected, and not required for the demo. Live mode is not wired until the 21 Dec deployment and 22 Dec SDK check.</p>
 
@@ -36,38 +36,39 @@
     </div>
 
     <ol class="steps" id="steps">
-      <li data-step="create"><span class="step-dot">1</span><div><strong>Create my circle</strong><p id="createStatus">Idle — fresh circle [Guest Member #4, bot1, bot2, bot3]. When live, the bot runner deploys a fresh AjoShield per judge so nobody inherits a used circle.</p><button id="createBtn" class="btn" type="button">Create my circle (demo)</button> <span class="hint" id="createHint"></span></div></li>
-      <li data-step="faucet"><span class="step-dot">2</span><div><strong>Faucet + bond</strong><p>Test token faucet, deposit, post your encrypted bond. A short month later is silently covered from this bond.</p><button id="faucetBtn" class="btn" type="button" disabled>Faucet and post bond (demo)</button> <span class="hint" id="faucetHint">Create circle first</span></div></li>
+      <li data-step="create"><span class="step-dot">1</span><div><strong>Create my circle</strong><p id="createStatus" data-testid="status-bar">Idle — fresh circle [Guest Member #4, bot1, bot2, bot3]. When live, the bot runner deploys a fresh AjoShield per judge so nobody inherits a used circle.</p><button id="createBtn" class="btn" type="button" data-testid="action-create-circle">Create my circle (demo)</button> <span class="hint" id="createHint"></span></div></li>
+      <li data-step="faucet"><span class="step-dot">2</span><div><strong>Faucet + bond</strong><p>Test token faucet, deposit, post your encrypted bond. A short month later is silently covered from this bond.</p><button id="faucetBtn" class="btn" type="button" disabled data-testid="action-bond">Faucet and post bond (demo)</button> <span class="hint" id="faucetHint">Create circle first</span></div></li>
       <li data-step="bid"><span class="step-dot">3</span><div><strong>Sealed bid + contribution</strong><p>Pot is 400 (4 × 100). Slide the discount you accept to take it now. Your bid is encrypted; peers see only a handle. Everyone submits every round, zero bids included, so sending reveals nothing.</p>
-        <label class="slider-label" for="bidSlider">My discount bid: <output id="bidOut">40</output> — I would receive <output id="receiveOut">360</output></label>
-        <input id="bidSlider" type="range" min="0" max="120" value="40" step="1">
-        <button id="bidBtn" class="btn" type="button" disabled>Submit sealed bid (demo)</button> <span class="hint" id="bidHint">Lock bond first</span></div></li>
-      <li data-step="settle"><span class="step-dot">4</span><div><strong>Settle round</strong><p>One encrypted settlement. Every member's claimable balance updates; only the winner's jumps. Outsiders see only <code>roundSettled</code> and the public pot-full proof. <strong>The winner is never revealed.</strong></p><button id="settleBtn" class="btn" type="button" disabled>Settle round (demo)</button> <span class="hint" id="settleHint">Submit bid first</span></div></li>
-      <li data-step="decrypt"><span class="step-dot">5</span><div><strong>Decrypt my payout, then replay</strong><p>Only you can decrypt your own claimable balance. That, and only that, tells you whether you took the pot. Then reset and try a higher or lower urgency bid.</p><button id="decryptBtn" class="btn" type="button" disabled>Decrypt my payout (demo)</button> <span class="hint" id="decryptHint">Settle round first</span> <button id="resetBtn" class="btn btn-ghost" type="button" disabled>Reset demo circle</button> <span class="hint" id="resetHint">Finish a round first</span></div></li>
+        <label class="slider-label" for="bidSlider">My discount bid: <output id="bidOut" data-testid="urgency-bid-value">40</output> — I would receive <output id="receiveOut">360</output></label>
+        <input id="bidSlider" data-testid="urgency-bid-slider" type="range" min="0" max="120" value="40" step="1">
+        <button id="bidBtn" class="btn" type="button" disabled data-testid="action-submit-entry">Submit sealed bid (demo)</button> <span class="hint" id="bidHint">Lock bond first</span></div></li>
+      <li data-step="settle"><span class="step-dot">4</span><div><strong>Settle round</strong><p>One encrypted settlement. Every member's claimable balance updates; only the winner's jumps. Outsiders see only <code>roundSettled</code> and the public pot-full proof. <strong>The winner is never revealed.</strong></p><button id="settleBtn" class="btn" type="button" disabled data-testid="action-settle-round">Settle round (demo)</button> <span class="hint" id="settleHint">Submit bid first</span></div></li>
+      <li data-step="decrypt"><span class="step-dot">5</span><div><strong>Decrypt my payout, then replay</strong><p>Only you can decrypt your own claimable balance. That, and only that, tells you whether you took the pot. Then reset and try a higher or lower urgency bid.</p><button id="decryptBtn" class="btn" type="button" disabled data-testid="action-decrypt-own">Decrypt my payout (demo)</button> <span class="hint" id="decryptHint">Settle round first</span> <button id="resetBtn" class="btn btn-ghost" type="button" disabled data-testid="action-reset-demo">Reset demo circle</button> <span class="hint" id="resetHint">Finish a round first</span></div></li>
     </ol>
     <p class="caption">Interactive simulation mirroring AjoShield.sol state transitions and ACL rules; switch to Live BSC Testnet to sign real FHE transactions once deployment and SDK wiring land.</p>
-    <p class="log" id="flowLog" aria-live="polite">Idle — Guest Member #4 ready. Step 1 is clickable now, no wallet, no tBNB, no setup.</p>
+    <p class="log" id="flowLog" aria-live="polite" data-testid="status-bar">Idle — Guest Member #4 ready. Step 1 is clickable now, no wallet, no tBNB, no setup.</p>
   </section>
 
   <section class="grid">
     <article class="panel">
-      <h2><span>Peek at peers</span> <span class="tag">sample handles</span></h2>
+      <h2><span>Peek at peers</span> <span class="tag" data-testid="status-badge" data-badge>sample handles</span></h2>
       <p>This is all anyone sees of the other members' bids. Try to decrypt one.</p>
       <ul class="handles" id="peerHandles"></ul>
-      <p class="log" id="peekLog" aria-live="polite">Idle — no peek attempted yet. Pick a peer and try.</p>
+      <p class="log" id="peekLog" aria-live="polite" data-testid="status-bar">Idle — no peek attempted yet. Pick a peer and try.</p>
       <p class="small">Why it fails: bids carry no member ACL at all, not even for their own submitter. Our ACL denial test reads the raw storage handle and proves decryption is denied to peer, outsider, and submitter.</p>
     </article>
 
     <article class="panel">
-      <h2><span>Decrypt my payout</span> <span class="tag">demo</span></h2>
+      <h2><span>Decrypt my payout</span> <span class="tag" data-testid="status-badge" data-badge>demo</span></h2>
       <p>Only you can decrypt your own claimable balance. In the live version this is a signed user-decryption through the Zama relayer. Peers learn nothing from it.</p>
-      <p class="log" id="decryptLog" aria-live="polite">Idle — settle a round first, then decrypt only your own balance.</p>
+      <p class="log" id="decryptLog" aria-live="polite" data-testid="status-bar"><span data-testid="own-outcome-panel">Idle — settle a round first, then decrypt only your own balance.</span></p>
     </article>
 
-    <article class="panel">
-      <h2><span>Public proof: pot full</span> <span class="tag">demo</span></h2>
+    <article class="panel" data-testid="settlement-panel">
+      <h2><span>Public proof: pot full</span> <span class="tag" data-testid="status-badge" data-badge>demo</span></h2>
       <p>One thing is public by design: proof the pot filled, via <code>makePubliclyDecryptable</code> and on-chain signature check. Amounts and winner stay sealed.</p>
-      <p class="log" id="potLog">Idle — no round settled yet in this demo session. 0 of 4 sealed entries.</p>
+      <p class="log" id="potLog" data-testid="status-bar">Idle — no round settled yet in this demo session. 0 of 4 sealed entries.</p>
+      <p class="small" data-testid="settlement-winner-status">Winner status: SEALED (encrypted) — never revealed, in demo or live.</p>
     </article>
   </section>
 
