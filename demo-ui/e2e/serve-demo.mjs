@@ -7,8 +7,10 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url)); // demo-ui/
-const HOST = process.env.HOST ?? "127.0.0.1";
-const PORT = Number(process.env.PORT ?? 4173);
+// DEMO_-prefixed so a HOST/PORT exported for another project in the
+// shell cannot silently move this server off the Playwright baseURL.
+const HOST = process.env.DEMO_HOST ?? "127.0.0.1";
+const PORT = Number(process.env.DEMO_PORT ?? 4173);
 
 const TYPES = {
   ".html": "text/html; charset=utf-8",

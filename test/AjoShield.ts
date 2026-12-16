@@ -304,6 +304,78 @@ void describe('AjoShield', async function () {
     assert.equal(walletTotal, 2000n);
   });
 
+  void it('surplus deposit sweep: over-deposit beyond bond + n*contribution is returned by reclaimBond', async function () {
+    const token = await viem.deployContract('AjoTestToken');
+    const ajo = await deploy();
+    await ajo.write.createCircle([memberAddrs, 100n, 50n, token.address]);
+
+    // Exact need is bond 50 + 4 rounds * 100 = 450. A faucets 1000 and
+    // deposits 700, i.e. 250 surplus that must not stay locked in
+    // _deposit. Others faucet 500, deposit exact 450. Total minted 2500.
+    const faucets = [1000, 500, 500, 500];
+    const deposits = [700, 450, 450, 450];
+    for (let i = 0; i < 4; i++) {
+      const w = members[i];
+      await token.write.faucetMint([w.account.address, BigInt(faucets[i])]);
+      const dep = await fhevm.helpers.encryptUint64({
+        value: deposits[i],
+        contractAddress: token.address,
+        userAddress: w.account.address,
+      });
+      await token.write.confidentialTransferAndCall(
+        [ajo.address, dep.externalEuint64, dep.inputProof, '0x'],
+        { account: w.account },
+      );
+      await ajo.write.postBondFromDeposit({ account: w.account });
+    }
+
+    // Four zero-bid rounds: pot rotates 400 to each member in order,
+    // no dividends. A's deposit after bond+contributions: 700-50-400=250.
+    for (let round = 0; round < 4; round++) {
+      for (const w of members) {
+        const bid = await enc(ajo, w, 0);
+        await ajo.write.submitFromDeposit([bid.externalEuint64, bid.inputProof], {
+          account: w.account,
+        });
+      }
+      await ajo.write.settleRound();
+    }
+    assert.equal(Number(await ajo.read.phase()), 3); // Complete
+    assert.equal(await dec(ajo, a, await ajo.read.depositOf([a.account.address])), 250n);
+    assert.equal(await dec(ajo, a, await ajo.read.claimableOf([a.account.address])), 400n);
+
+    // Reclaim sweeps bond (50) + surplus deposit (250) into claimable
+    // and zeroes both sources; a second reclaim moves zero (no
+    // double-spend).
+    await ajo.write.reclaimBond({ account: a.account });
+    assert.equal(await dec(ajo, a, await ajo.read.claimableOf([a.account.address])), 700n);
+    assert.equal(await dec(ajo, a, await ajo.read.bondOf([a.account.address])), 0n);
+    assert.equal(await dec(ajo, a, await ajo.read.depositOf([a.account.address])), 0n);
+    await ajo.write.reclaimBond({ account: a.account });
+    assert.equal(await dec(ajo, a, await ajo.read.claimableOf([a.account.address])), 700n);
+
+    // Everyone reclaims and withdraws everything; conservation exact.
+    const expectedWithdraw = [700n, 450n, 450n, 450n];
+    for (let i = 0; i < 4; i++) {
+      const w = members[i];
+      if (i > 0) await ajo.write.reclaimBond({ account: w.account });
+      const amount = await enc(ajo, w, Number(expectedWithdraw[i]));
+      await ajo.write.withdraw([amount.externalEuint64, amount.inputProof], { account: w.account });
+      assert.equal(await dec(ajo, w, await ajo.read.claimableOf([w.account.address])), 0n);
+      assert.equal(await dec(ajo, w, await ajo.read.depositOf([w.account.address])), 0n);
+      assert.equal(await dec(ajo, w, await ajo.read.bondOf([w.account.address])), 0n);
+    }
+    const expectedWallet = [1000n, 500n, 500n, 500n];
+    let walletTotal = 0n;
+    for (let i = 0; i < 4; i++) {
+      const w = members[i];
+      const bal = await dec(token, w, await token.read.confidentialBalanceOf([w.account.address]));
+      assert.equal(bal, expectedWallet[i]);
+      walletTotal += bal;
+    }
+    assert.equal(walletTotal, 2500n); // == total minted, surplus included
+  });
+
   void it('token path: faucet, transferAndCall deposit, bond and submit from deposit, withdraw to token', async function () {
     const token = await viem.deployContract('AjoTestToken');
     const ajo = await deploy();

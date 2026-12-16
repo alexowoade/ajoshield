@@ -51,10 +51,13 @@ class DemoAjoClient {
     this.myClaimable = null;
   }
   async createCircle() {
-    return { members: ['Guest Member #4', 'bot1', 'bot2', 'bot3'], sample: true };
+    // Guest is member index 3, matching the label and the contract:
+    // strict FHE.gt means earliest member wins ties, so a guest bid
+    // tying bot3 (index 2) loses, exactly as on chain.
+    return { members: ['bot1', 'bot2', 'bot3', 'Guest Member #4'], sample: true };
   }
   async faucetBond() {
-    return { bonded: ['Guest Member #4', 'bot1', 'bot2', 'bot3'], sample: true };
+    return { bonded: ['bot1', 'bot2', 'bot3', 'Guest Member #4'], sample: true };
   }
   async submitEntry(bid) {
     this.myBid = bid;
@@ -73,6 +76,8 @@ class DemoAjoClient {
     // proof only. No winner, no winning discount, leaves this method.
     await new Promise((r) => setTimeout(r, 500));
     const winBid = Math.max(this.myBid, ...this.sampleBotBids);
+    // Strict > : guest (index 3) loses ties to earlier bots, mirroring
+    // AjoShield.sol strict FHE.gt earliest-wins tie-breaking.
     const iWon = this.myBid > 0 && this.myBid > Math.max(...this.sampleBotBids);
     const remainder = winBid % 3; // zero-dust: remainder returns to winner
     this.myClaimable = iWon ? CONFIG.pot - winBid + remainder : 0;
@@ -223,7 +228,7 @@ function resetDemo() {
   state.session += 1;
   state.phase = 'idle';
   state.client = new DemoAjoClient(state.session);
-  log('createStatus', 'Idle — fresh circle [Guest Member #4, bot1, bot2, bot3], session #' + state.session + '. When live, the bot runner deploys a fresh AjoShield per judge so nobody inherits a used circle.');
+  log('createStatus', 'Idle — fresh circle [bot1, bot2, bot3, Guest Member #4], session #' + state.session + '. When live, the bot runner deploys a fresh AjoShield per judge so nobody inherits a used circle.');
   log('flowLog', 'Idle — demo circle reset (session #' + state.session + '). Step 1 is clickable now, no wallet needed.');
   log('peekLog', 'Idle — no peek attempted yet. Pick a peer and try.');
   log('decryptLog', 'Idle — settle a round first, then decrypt only your own balance.');

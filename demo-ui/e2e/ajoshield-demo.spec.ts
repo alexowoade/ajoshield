@@ -192,8 +192,9 @@ test.describe("AjoShield walletless demo mode", () => {
     //    pot full, NEVER the winner or winning discount.
     const settlementPanel = page.getByTestId(ID.settlementPanel);
     await expect(settlementPanel).toBeVisible();
-    await expect(settlementPanel).toContainText(/SETTLED/i);
-    await expect(settlementPanel).toContainText(/POT FULL/i);
+    // Both halves must come from the settled proof output, not the
+    // static "Public proof: pot full" heading that exists pre-settle.
+    await expect(settlementPanel).toContainText(/ROUND SETTLED\s*·\s*POT FULL/i);
     await expect(page.getByTestId(ID.winnerStatus)).toContainText(/SEALED|ENCRYPTED/i);
 
     const settlementText = await settlementPanel.innerText();
@@ -210,7 +211,11 @@ test.describe("AjoShield walletless demo mode", () => {
     await decryptBtn.click();
     const ownOutcome = page.getByTestId(ID.ownOutcomePanel);
     await expect(ownOutcome).toBeVisible();
-    await expect(ownOutcome).toContainText(/cUSDT|balance|payout|dividend/i);
+    // Exact post-decrypt text: the pre-click idle/settled copy already
+    // contains "payout", so a loose regex would pass if decrypt no-ops.
+    await expect(ownOutcome).toContainText(
+      /DEMO user-decryption: your claimable payout is \d+/i,
+    );
 
     // 8. Layout/badge audit at settled state.
     await assertNoLayoutOrBadgeOverflow(page);

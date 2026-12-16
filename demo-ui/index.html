@@ -37,7 +37,7 @@
     </div>
 
     <ol class="steps" id="steps">
-      <li data-step="create"><span class="step-dot">1</span><div><strong>Create my circle</strong><p id="createStatus" data-testid="status-bar">Idle — fresh circle [Guest Member #4, bot1, bot2, bot3]. When live, the bot runner deploys a fresh AjoShield per judge so nobody inherits a used circle.</p><button id="createBtn" class="btn" type="button" data-testid="action-create-circle">Create my circle (demo)</button> <span class="hint" id="createHint"></span></div></li>
+      <li data-step="create"><span class="step-dot">1</span><div><strong>Create my circle</strong><p id="createStatus" data-testid="status-bar">Idle — fresh circle [bot1, bot2, bot3, Guest Member #4]. When live, the bot runner deploys a fresh AjoShield per judge so nobody inherits a used circle.</p><button id="createBtn" class="btn" type="button" data-testid="action-create-circle">Create my circle (demo)</button> <span class="hint" id="createHint"></span></div></li>
       <li data-step="faucet"><span class="step-dot">2</span><div><strong>Faucet + bond</strong><p>Test token faucet, deposit, post your encrypted bond. A short month later is silently covered from this bond.</p><button id="faucetBtn" class="btn" type="button" disabled data-testid="action-bond">Faucet and post bond (demo)</button> <span class="hint" id="faucetHint">Create circle first</span></div></li>
       <li data-step="bid"><span class="step-dot">3</span><div><strong>Sealed bid + contribution</strong><p>Pot is 400 (4 × 100). Slide the discount you accept to take it now. Your bid is encrypted; peers see only a handle. Everyone submits every round, zero bids included, so sending reveals nothing.</p>
         <label class="slider-label" for="bidSlider">My discount bid: <output id="bidOut" data-testid="urgency-bid-value">40</output> — I would receive <output id="receiveOut">360</output></label>
@@ -113,7 +113,7 @@
     <h2>Proof, not promises</h2>
     <ul>
       <li>Code: <a href="https://github.com/alexowoade/ajoshield">github.com/alexowoade/ajoshield</a></li>
-      <li>Contract tests 7/7 and bot-runner tests 16/16, including ACL denial with raw storage handles and a zero-dust conservation invariant (2,000 minted = 2,000 in wallets, exact base unit).</li>
+      <li>Contract tests 8/8 and bot-runner tests 16/16, including ACL denial with raw storage handles and a zero-dust conservation invariant (2,000 minted = 2,000 in wallets, exact base unit).</li>
       <li>Settlement HCU measured under caps for 4, 6, and 8 members; live BSC testnet caps to confirm at the 22 Dec Zama workshop.</li>
       <li>Deployment: BSC testnet, target 21 Dec 2026. Addresses and BscScan links land here after it happens, not before.</li>
     </ul>

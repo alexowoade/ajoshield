@@ -14,7 +14,7 @@ wallet, no tBNB, no setup clicks: Step 1 is clickable on arrival and
 steps gate on session state (`idle → created → bonded → submitted →
 settled → decrypted`), not on wallet connection:
 
-1. Create my circle (fresh [guest, bot1, bot2, bot3], clean Round 0)
+1. Create my circle (fresh [bot1, bot2, bot3, guest], clean Round 0)
 2. Faucet + bond
 3. Sealed bid slider + contribution submit
 4. Settle round

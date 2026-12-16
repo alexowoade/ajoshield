@@ -89,6 +89,11 @@ settleRound in one encrypted step (no plaintext winner reveal needed).
 - Test token faucet is open by design for judges; it is not a real
   asset. Real-money use needs identity, off-ramp and compliance work
   this hackathon build does not claim.
+- Deposits above bond + N × contribution are not locked: after the
+  cycle completes, `reclaimBond()` sweeps remaining bond **and** any
+  surplus `_deposit` into claimable (zeroing both, so a second reclaim
+  moves zero), then `withdraw()` pays it out. Surplus is only
+  reclaimable at cycle end, not mid-cycle.
 
 ## Verified stack (16 Dec 2026)
 
@@ -112,13 +117,16 @@ npm test            # Hardhat mock tests
 forge test -vv      # Foundry HCU benchmarks (needs Foundry installed)
 ```
 
-Tests (16 Dec 2026): Hardhat 7/7, Foundry 3/3. Coverage includes the
+Tests (16 Dec 2026): Hardhat 8/8, Foundry 3/3. Coverage includes the
 full 4-member cycle, ACL denial (peer/outsider/submitter cannot decrypt
 a sealed bid even with the raw storage handle; peer cannot decrypt
 another member's bond; own accrued dividend undecryptable mid-cycle),
-and a zero-dust conservation invariant (winning bids not divisible by
+a zero-dust conservation invariant (winning bids not divisible by
 N-1, silent bond auto-cover, all withdrawals: sum of wallets equals
-total minted to the exact base unit).
+total minted to the exact base unit), and a surplus-deposit sweep
+(over-deposit beyond bond + N × contribution returned by
+`reclaimBond()` after the cycle, second reclaim moves zero,
+conservation exact including the surplus).
 
 HCU measured for `settleRound` (caps: 20,000,000/tx, 5,000,000 depth):
 N=4: 5,004,848 tx / 2,737,032 depth. N=6: 6,439,176 / 3,151,032.

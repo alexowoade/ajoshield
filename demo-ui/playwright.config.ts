@@ -13,9 +13,9 @@ export default defineConfig({
     baseURL: process.env.DEMO_BASE_URL ?? "http://127.0.0.1:4173",
     trace: "on-first-retry",
     launchOptions: {
-      // The demo is served on loopback; never route it through a proxy
-      // inherited from the environment.
-      args: ["--no-proxy-server"],
+      // Local loopback must never route through an inherited proxy.
+      // A remote DEMO_BASE_URL may legitimately need that proxy.
+      args: process.env.DEMO_BASE_URL ? [] : ["--no-proxy-server"],
       // Optional: point at a system/sandboxed Chromium instead of the
       // Playwright-downloaded one (npx playwright install chromium).
       ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
@@ -33,6 +33,13 @@ export default defineConfig({
     ? undefined
     : {
         command: "node e2e/serve-demo.mjs",
+        // Works from repo root too: playwright test -c demo-ui/playwright.config.ts
+        // (__dirname, not import.meta.dirname: Playwright loads this
+        // config as CommonJS since demo-ui/package.json has no
+        // "type": "module", and import.meta throws there.)
+        cwd: __dirname,
+        // Pin host/port so shell env can never desync server and baseURL.
+        env: { DEMO_HOST: "127.0.0.1", DEMO_PORT: "4173" },
         url: "http://127.0.0.1:4173",
         reuseExistingServer: !process.env.CI,
         timeout: 60_000,

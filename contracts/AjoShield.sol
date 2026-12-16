@@ -332,15 +332,31 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
         emit Withdrawn(msg.sender);
     }
 
-    /// @notice After the cycle, move remaining bond back to claimable.
+    /// @notice After the cycle, move remaining bond AND any surplus
+    /// deposit back to claimable. Surplus = deposits above
+    /// bondTarget + n * contributionTarget (or leftovers from
+    /// auto-cover); without this sweep they would stay locked in
+    /// _deposit forever. Both source balances are zeroed in the same
+    /// transaction, so a second reclaim moves zero and nothing can be
+    /// double-spent. Withdraw the swept amount via withdraw() after.
     function reclaimBond() external onlyMember {
         if (phase != Phase.Complete) revert WrongPhase();
-        _claimable[msg.sender] = FHE.add(_claimable[msg.sender], _bond[msg.sender]);
+        euint64 claim = FHE.isInitialized(_claimable[msg.sender])
+            ? _claimable[msg.sender]
+            : FHE.asEuint64(0);
+        euint64 bond = FHE.isInitialized(_bond[msg.sender]) ? _bond[msg.sender] : FHE.asEuint64(0);
+        euint64 surplus = FHE.isInitialized(_deposit[msg.sender])
+            ? _deposit[msg.sender]
+            : FHE.asEuint64(0);
+        _claimable[msg.sender] = FHE.add(FHE.add(claim, bond), surplus);
         FHE.allowThis(_claimable[msg.sender]);
         FHE.allow(_claimable[msg.sender], msg.sender);
         _bond[msg.sender] = FHE.asEuint64(0);
         FHE.allowThis(_bond[msg.sender]);
         FHE.allow(_bond[msg.sender], msg.sender);
+        _deposit[msg.sender] = FHE.asEuint64(0);
+        FHE.allowThis(_deposit[msg.sender]);
+        FHE.allow(_deposit[msg.sender], msg.sender);
         emit BondReclaimed(msg.sender);
     }
 
