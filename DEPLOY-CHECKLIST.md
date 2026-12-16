@@ -39,3 +39,11 @@ external inputs via @fhevm/sdk (verify package/preset at workshop).
 January judge UI: fresh circle per judge, 3 bots + judge address.
 If CallerNotAllowlisted appears on chain 97, bring deployed addresses
 to 22 Dec workshop.
+
+External review checked 16 Dec: fresh-circle-per-judge also fixes static
+3-of-4 slot exhaustion. January bot runner: long-lived Node service,
+cached SDK client, per-bot nonce queue, rate cap on circle creation.
+Bots load V3 keystores in memory (ethers fromEncryptedJson), no .env.
+Corrections to pasted commands: our script is script/Deploy.s.sol and
+rpc alias is bsc_testnet. @fhevm/sdk vs @zama-fhe/sdk layering claim
+unverified locally; confirm exact surface at workshop.

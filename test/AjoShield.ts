@@ -29,6 +29,12 @@ void describe('AjoShield', async function () {
     wallet: (typeof wallets)[number],
     handle: `0x${string}`,
   ) {
+    // Mock chain time can lag wall clock on some machines; decrypt
+    // requests carry a wall-clock startTimestamp and revert as
+    // CleartextErrorStartTimestampInFuture if chain time is behind.
+    const publicClient = await viem.getPublicClient();
+    await publicClient.request({ method: 'evm_increaseTime', params: [3600] } as never);
+    await publicClient.request({ method: 'evm_mine', params: [] } as never);
     return fhevm.helpers.decryptUint64({
       euint64: handle,
       contractAddress: contract.address,
@@ -291,11 +297,7 @@ void describe('AjoShield', async function () {
     let walletTotal = 0n;
     for (let i = 0; i < 4; i++) {
       const w = members[i];
-      const bal = await fhevm.helpers.decryptUint64({
-        euint64: await token.read.confidentialBalanceOf([w.account.address]),
-        contractAddress: token.address,
-        userAddress: w.account.address,
-      });
+      const bal = await dec(token, w, await token.read.confidentialBalanceOf([w.account.address]));
       assert.equal(bal, expectedWallet[i]);
       walletTotal += bal;
     }
@@ -334,11 +336,7 @@ void describe('AjoShield', async function () {
     // Withdraw 100 to token: token balance 50 (500-450) + 100 = 150.
     const w100 = await enc(ajo, a, 100);
     await ajo.write.withdraw([w100.externalEuint64, w100.inputProof], { account: a.account });
-    const tokenBal = await fhevm.helpers.decryptUint64({
-      euint64: await token.read.confidentialBalanceOf([a.account.address]),
-      contractAddress: token.address,
-      userAddress: a.account.address,
-    });
+    const tokenBal = await dec(token, a, await token.read.confidentialBalanceOf([a.account.address]));
     assert.equal(tokenBal, 150n);
     assert.equal(await dec(ajo, a, await ajo.read.claimableOf([a.account.address])), 240n);
   });

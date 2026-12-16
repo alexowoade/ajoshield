@@ -125,6 +125,21 @@ N=4: 5,004,848 tx / 2,737,032 depth. N=6: 6,439,176 / 3,151,032.
 N=8: 7,873,504 / 3,565,032. All under caps; confirm BSC testnet caps
 at the 22 Dec workshop.
 
+## Bot runner (fresh circle per judge)
+
+`bot-runner/` holds the keystore-only bot runner built 16 Dec 2026:
+masked-prompt V3 keystore loading (no `.env` secrets), per-bot nonce
+queues with resync and rate caps, and `createJudgeSession`, which
+deploys a fresh AjoShield per judge ([judge, bot1, bot2, bot3]) so no
+judge inherits a previous judge's active circle. Bots faucet, deposit
+via `confidentialTransferAndCall`, `postBondFromDeposit`, then
+`submitFromDeposit` sealed bids per round. The `@fhevm/sdk` 0.14.9
+adapter is a typed stub that throws until the 22 Dec workshop verifies
+the SDK surface; the mock adapter is test-only and never seeds a
+chain. Bot-runner unit tests: 16/16 (queue serialization/nonce resync,
+keystore loading, adapter stub/mock, runner call encoding against the
+real ABI). See `bot-runner/README.md`.
+
 ## Deploy (later, not yet)
 
 `script/Deploy.s.sol` is ready but **not run**: deployment needs Alex's

@@ -1,0 +1,24 @@
+{
+  "name": "ajoshield-bot-runner",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Keystore-only bot runner for AjoShield fresh-circle-per-judge sessions. No .env secrets.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "tsx src/runner.ts",
+    "check": "tsx src/runner.ts --check",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "ethers": "6.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "tsx": "4.23.16",
+    "typescript": "7.0.2"
+  }
+}
