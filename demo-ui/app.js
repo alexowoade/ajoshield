@@ -20,6 +20,10 @@ const CONFIG = {
   pot: 400,
   contribution: 100,
   guestLabel: 'Guest Member #4 · 0xDemo…0004',
+  // Live bot API base; ?api= override must be https or localhost, else ignored
+  // (a crafted link must not point judges at an attacker API).
+  apiBase: (() => { try { const a = new URLSearchParams(window.location.search).get('api') || '';
+    return /^https:\/\//.test(a) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(a) ? a.replace(/\/+$/,'') : ''; } catch { return ''; } })(),
 };
 
 function sampleHandle(seed) {
@@ -177,8 +181,8 @@ async function connectWallet() {
 async function createCircle() {
   const r = await state.client.createCircle();
   state.phase = 'created';
-  log('createStatus', 'DEMO circle created: [' + r.members.join(', ') + '], Round 0, clean session #' + state.session + '. No chain transaction happened; live version deploys a fresh AjoShield per judge via the bot runner.');
-  log('flowLog', 'DEMO: circle ready. Next, faucet and post your bond.');
+  log('createStatus', (state.mode==='live'?'LIVE':'DEMO') + ' circle created: [' + r.members.join(', ') + '], Round 0, clean session #' + state.session + '. No chain transaction happened; live version deploys a fresh AjoShield per judge via the bot runner.');
+  log('flowLog', (state.mode==='live'?'LIVE':'DEMO') + ': circle ready. Next, faucet and post your bond.');
   log('potLog', 'Idle — circle created. 0 of 4 sealed entries.');
   render();
 }
@@ -237,19 +241,31 @@ function resetDemo() {
   render();
 }
 
-function setMode(mode) {
+async function setMode(mode) {
   if (mode === 'live') {
-    // Honest stub: explain, stay in demo, never fake a live session.
-    log('modeHint', 'Live mode is not wired yet: BSC testnet deployment targets 21 Dec 2026, @fhevm/sdk adapter verified at the 22 Dec Zama workshop. Staying in demo mode.');
-    log('flowLog', 'Live BSC Testnet is not wired yet (deploy 21 Dec, SDK check 22 Dec). Demo mode remains fully clickable as Guest Member #4.');
+    if (!window.ethereum) { log('modeHint','Live mode needs MetaMask (BSC Testnet 97). Staying in demo.'); return; }
+    if (!CONFIG.apiBase) { log('modeHint','Live needs ?api=https://<bot-runner-url>. Staying in demo.'); return; }
+    try {
+      log('modeHint','Checking bot runner health…');
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000);
+      const health = await fetch(CONFIG.apiBase + '/api/health', { signal: ctl.signal }); clearTimeout(t);
+      if (!health.ok) throw new Error('bot runner unavailable (' + health.status + ')');
+      if (!window.AjoLiveClient) await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'live-sdk.bundle.js'; sc.onload = res; sc.onerror = () => rej(new Error('live bundle missing: run npm run build:live')); document.head.appendChild(sc); });
+      state.mode = 'live'; state.phase = 'idle';
+      state.client = new window.AjoLiveClient.LiveBscAjoClient({ apiBase: CONFIG.apiBase, onStatus: (m) => log('flowLog', m) });
+      $('modeLiveBtn').classList.add('is-on'); $('modeLiveBtn').setAttribute('aria-pressed','true');
+      $('modeDemoBtn').classList.remove('is-on'); $('modeDemoBtn').setAttribute('aria-pressed','false');
+      document.querySelector('[data-testid="demo-mode-badge"]').textContent = 'LIVE BSC TESTNET · Chain 97';
+      log('modeHint','Live connected. Step 1 deploys a fresh AjoShield for your wallet.');
+      render();
+    } catch (err) { log('modeHint','Could not enter live mode (' + (err && err.message ? err.message : err) + '). Staying in demo.'); }
     return;
   }
-  state.mode = 'demo';
-  $('modeDemoBtn').classList.add('is-on');
-  $('modeDemoBtn').setAttribute('aria-pressed', 'true');
-  $('modeLiveBtn').classList.remove('is-on');
-  $('modeLiveBtn').setAttribute('aria-pressed', 'false');
-  log('modeHint', 'Live signing arrives after 21 Dec deploy + 22 Dec SDK wiring.');
+  state.mode = 'demo'; state.phase = 'idle'; state.client = new DemoAjoClient(state.session);
+  $('modeDemoBtn').classList.add('is-on'); $('modeDemoBtn').setAttribute('aria-pressed','true');
+  $('modeLiveBtn').classList.remove('is-on'); $('modeLiveBtn').setAttribute('aria-pressed','false');
+  document.querySelector('[data-testid="demo-mode-badge"]').textContent = 'DEMO MODE — walletless simulation';
+  render();
 }
 
 function renderPeers() {

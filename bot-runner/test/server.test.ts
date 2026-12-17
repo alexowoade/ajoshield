@@ -1,0 +1,55 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+import type { AddressInfo } from "node:net"; import type { Server } from "node:http";
+import { SessionRateLimiter } from "../src/rateLimit.js";
+import { createJudgeApiServer } from "../src/server.js";
+const TOKEN="0xEd2E15B9455552C912C2622269d8cBB8004D94b1";
+const JUDGE="0x9999999999999999999999999999999999999999";
+const AJO="0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const BOTS:[string,string,string]=["0x00000000000000000000000000000000000000b1","0x00000000000000000000000000000000000000b2","0x00000000000000000000000000000000000000b3"];
+void describe("Judge API server",()=>{
+  let server:Server,base="",createCalls=0,bidCalls=0,settleCalls=0,botGas=50_000_000_000_000_000n,token="";
+  before(async()=>{
+    server=createJudgeApiServer({tokenAddress:TOKEN,balanceReader:{getBalance:async()=>botGas},
+      roundReader:async()=>0,
+      limiter:new SessionRateLimiter({windowMs:60000,maxPerIp:10,maxPerWallet:1,maxGlobal:10}),
+      runner:{botAddresses:BOTS,
+        async createJudgeSession({judgeAddress}){createCalls++;await new Promise(r=>setTimeout(r,500));
+          return{ajoAddress:AJO,judgeAddress,botAddresses:BOTS,contributionTarget:100n,bondTarget:50n,depositPerBot:450n};},
+        async botSubmitRoundFromDeposit(){bidCalls++;await new Promise(r=>setTimeout(r,25));},
+        async settleRound(){settleCalls++;}}});
+    await new Promise<void>(r=>server.listen(0,"127.0.0.1",r));
+    base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  after(async()=>{await new Promise<void>(r=>server.close(()=>r()));});
+  const post=(path:string,body?:unknown,headers:Record<string,string>={})=>fetch(base+path,{method:"POST",
+    headers:{"Content-Type":"application/json",...headers},body:body?JSON.stringify(body):undefined});
+  void it("health fails closed when bots low",async()=>{
+    assert.equal((await fetch(base+"/api/health")).status,200);
+    botGas=1n; assert.equal((await fetch(base+"/api/health")).status,503);
+    botGas=50_000_000_000_000_000n;
+  });
+  void it("session dedupe, wallet cap, token auth, round check, settle",async()=>{
+    const [r1,r2]=await Promise.all([post("/api/sessions",{judgeAddress:JUDGE}),post("/api/sessions",{judgeAddress:JUDGE})]);
+    assert.equal(createCalls,1);
+    assert.deepEqual([r1.status,r2.status].sort(),[200,201]);
+    const bodies=await Promise.all([r1.json(),r2.json()]) as Record<string,unknown>[];
+    token=String(bodies.find(b=>b.sessionToken)?.sessionToken??"");
+    assert.match(token,/^[0-9a-f]{64}$/);
+    assert.equal((await post("/api/sessions",{judgeAddress:JUDGE})).status,429);
+    // No token / wrong token cannot trigger bids or settle (address alone is not auth)
+    assert.equal((await post(`/api/sessions/${AJO}/bot-bids`,{judgeAddress:JUDGE,round:0})).status,403);
+    assert.equal((await post(`/api/sessions/${AJO}/settle`,undefined,{"x-session-token":"wrong"})).status,403);
+    // Wrong round vs on-chain
+    assert.equal((await post(`/api/sessions/${AJO}/bot-bids`,{round:1},{"x-session-token":token})).status,409);
+    // Concurrent bids: one wins, other 409 (lock before await)
+    const [b1,b2]=await Promise.all([
+      post(`/api/sessions/${AJO}/bot-bids`,{round:0},{"x-session-token":token}),
+      post(`/api/sessions/${AJO}/bot-bids`,{round:0},{"x-session-token":token})]);
+    assert.deepEqual([b1.status,b2.status].sort(),[200,409]); assert.equal(bidCalls,1);
+    const s=await post(`/api/sessions/${AJO}/settle`,undefined,{"x-session-token":token});
+    assert.equal(s.status,200);
+    const sj=await s.json() as Record<string,unknown>;
+    assert.equal(sj.roundSettled,true); assert.equal("winner" in sj,false); assert.equal(settleCalls,1);
+  });
+});

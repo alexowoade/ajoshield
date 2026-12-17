@@ -60,13 +60,13 @@ function recordingConnector(calls: RecordedCall[]): ContractConnector {
         confidentialTransferAndCall: record("confidentialTransferAndCall"),
       } as unknown as AjoTokenContract;
     },
-    async deployAjo(signer, nonce) {
+    async deployAjo(signer, overrides) {
       calls.push({
         contract: "deploy",
         address: FRESH_AJO,
         from: signer.address,
         method: "deployAjoShield",
-        args: [{ nonce }],
+        args: [overrides],
       });
       return { address: FRESH_AJO, tx: tx("deploy") };
     },
@@ -112,7 +112,7 @@ void describe("AjoBotRunner", () => {
       100n,
       50n,
       "0xaAaAaAaaAaAaAaaAaAAAAAAAAaaaAaAaAaaAaaAa", // checksummed TOKEN
-      { nonce: 1 }, // bot1 nonce 0 was the deployment
+      { nonce: 1, maxFeePerGas: 2_000_000_000n, maxPriorityFeePerGas: 1_000_000_000n, gasLimit: 1_500_000n }, // bot1 nonce 0 was deployment; tip floor + gas headroom pinned
     ]);
 
     for (const bot of BOT_ADDRS) {
@@ -130,6 +130,10 @@ void describe("AjoBotRunner", () => {
       assert.match(String(deposit.args[1]), /^0x[0-9a-f]{64}$/); // encrypted handle
       assert.match(String(deposit.args[2]), /^0x[0-9a-f]{64}$/); // input proof
       assert.equal(deposit.args[3], "0x");
+      // Regression 17 Dec: exact-estimate limit 557,805 OOG-reverted;
+      // identical calldata needed 604,836. Deposit limit must clear it.
+      const depOv = deposit.args[4] as { gasLimit: bigint };
+      assert.ok(depOv.gasLimit >= 1_200_000n, `deposit gasLimit ${depOv.gasLimit}`);
     }
     // Deposit encryption binds to (token, bot), never to the ajo contract.
     assert.equal(fhe.encryptCalls.length, 3);
@@ -159,6 +163,7 @@ void describe("AjoBotRunner", () => {
     const settle = calls.filter((c) => c.method === "settleRound");
     assert.equal(settle.length, 1);
     assert.equal(settle[0].from, BOT_ADDRS[0]);
+    assert.ok((settle[0].args[0] as { gasLimit: bigint }).gasLimit >= 6_000_000n);
   });
 
   void it("direct path uses postBond and submit with separate proofs, no invented methods", async () => {

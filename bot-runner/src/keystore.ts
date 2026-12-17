@@ -95,11 +95,11 @@ export interface LoadBotKeystoresOptions {
  * copied keystore file can never silently make two "bots" one member
  * (createCircle would revert on the duplicate anyway).
  */
-export async function loadBotKeystores(
+export async function loadKeystores(
   provider: JsonRpcProvider,
-  botNames: readonly [string, string, string] = ["bot1", "bot2", "bot3"],
+  names: readonly string[],
   options: LoadBotKeystoresOptions = {},
-): Promise<[LoadedBot, LoadedBot, LoadedBot]> {
+): Promise<LoadedBot[]> {
   const dir = options.keystoreDir ?? defaultKeystoreDir();
   const prompt = options.prompt ?? promptHidden;
   const sharedPwd = options.sharedPassword
@@ -107,7 +107,7 @@ export async function loadBotKeystores(
     : null;
 
   const loaded: LoadedBot[] = [];
-  for (const name of botNames) {
+  for (const name of names) {
     const json = await fs.readFile(path.join(dir, name), "utf8");
     const password = sharedPwd ?? (await prompt(`Unlock keystore "${name}": `));
     const wallet = (await Wallet.fromEncryptedJson(json, password)).connect(provider);
@@ -116,7 +116,19 @@ export async function loadBotKeystores(
 
   const unique = new Set(loaded.map((b) => b.address.toLowerCase()));
   if (unique.size !== loaded.length) {
-    throw new Error("All 3 bot keystores must have distinct Ethereum addresses.");
+    throw new Error("All keystores must have distinct Ethereum addresses.");
   }
-  return loaded as [LoadedBot, LoadedBot, LoadedBot];
+  return loaded;
+}
+
+export async function loadBotKeystores(
+  provider: JsonRpcProvider,
+  botNames: readonly [string, string, string] = ["bot1", "bot2", "bot3"],
+  options: LoadBotKeystoresOptions = {},
+): Promise<[LoadedBot, LoadedBot, LoadedBot]> {
+  return (await loadKeystores(provider, botNames, options)) as [
+    LoadedBot,
+    LoadedBot,
+    LoadedBot,
+  ];
 }

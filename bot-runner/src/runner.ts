@@ -23,9 +23,9 @@
  *
  * Secrets: none here. Bot keys come from V3 keystores (keystore.ts).
  * Environment variables carry only public values: RPC URL and contract
- * addresses. The FHE adapter is stubbed until the 22 Dec 2026 Zama
- * workshop verifies the @fhevm/sdk 0.14.9 surface, so main() will
- * refuse to start a live session until then; --check validates ABIs
+ * addresses. Real @zama-fhe/sdk 3.9.2 adapter wired 17 Dec 2026 (signerless
+ * encrypt/public-decrypt; user decryption stays in the browser).
+ * --check validates ABIs
  * and config without unlocking anything.
  */
 import fs from "node:fs/promises";
@@ -34,7 +34,6 @@ import { fileURLToPath } from "node:url";
 import {
   Contract,
   ContractFactory,
-  JsonRpcProvider,
   ZeroAddress,
   type InterfaceAbi,
 } from "ethers";
@@ -46,13 +45,66 @@ import {
   type FheEncryptAdapter,
 } from "./fheAdapter.js";
 import { loadBotKeystores } from "./keystore.js";
+import { createBscProvider, pickRpcUrl, resolveRpcUrls } from "./rpc.js";
 
 export const BSC_TESTNET_CHAIN_ID = 97n;
-export const DEFAULT_RPC_URL = "https://data-seed-prebsc-1-s1.binance.org:8545";
+export { DEFAULT_RPC_URL } from "./rpc.js";
 
 /** Transaction overrides the queue passes through (explicit nonce). */
 export interface TxOverrides {
   nonce: number;
+  maxFeePerGas?: bigint;
+  maxPriorityFeePerGas?: bigint;
+  gasLimit?: bigint;
+}
+
+/**
+ * BSC testnet rejects tip cap below 100000000 wei (0.1 gwei) and
+ * ethers fee estimation can propose 1 wei when base fee is 0 (forge
+ * deploy hit exactly this 17 Dec). Pin a safe tip on every tx.
+ * Effective price on chain 97 is ~1 gwei, so a full round costs
+ * well under 0.01 tBNB total.
+ */
+export const BSC_TESTNET_GAS = {
+  maxFeePerGas: 2_000_000_000n, // base fee 0 + 1 gwei tip; lower cap keeps gasLimit*maxFee within bot balance
+  maxPriorityFeePerGas: 1_000_000_000n,
+} as const;
+
+/**
+ * Explicit per-call gas limits with headroom. Do NOT rely on ethers'
+ * exact eth_estimateGas: 17 Dec live round, bot2 deposit was sent
+ * with limit 557,805, burned 555,976 and reverted empty (out of gas);
+ * the identical calldata succeeds in eth_call at 604,836. Parallel
+ * bot deposits mutate shared state (ajo token balance / ACL handles)
+ * between estimate and execution, so the estimate goes stale.
+ * Unused gas is refunded; limits are sized ~2x observed need while
+ * keeping gasLimit*maxFee within a 0.03 tBNB bot balance.
+ */
+export const GAS_LIMITS = {
+  deployAjo: 6_500_000n, // Hardhat default-profile artifact is UNOPTIMIZED: 22,661 B deployed, eth_estimateGas 5,068,569 (17 Dec, 3.2M limit burned all = OOG). Forge/optimized deploy was 2,551,313 (11,196 B). 6.5M covers both; upfront check 6.5M*2gwei=0.013 tBNB, bot1 must hold >=0.02 (see liveRound).
+  createCircle: 1_500_000n,
+  faucetMint: 400_000n, // observed 150,433
+  confidentialTransferAndCall: 1_200_000n, // observed need 604,836
+  postBondFromDeposit: 800_000n,
+  postBond: 600_000n,
+  submitFromDeposit: 1_200_000n,
+  submit: 1_500_000n,
+  settleRound: 6_000_000n,
+  withdraw: 1_200_000n,
+  reclaimBond: 800_000n,
+} as const;
+
+/** Run all, then throw one aggregate error (never orphan siblings). */
+export async function allOrThrow(tasks: Promise<unknown>[]): Promise<void> {
+  const results = await Promise.allSettled(tasks);
+  const failed = results.filter(
+    (r): r is PromiseRejectedResult => r.status === "rejected",
+  );
+  if (failed.length) {
+    throw new Error(
+      failed.map((f) => (f.reason instanceof Error ? f.reason.message : String(f.reason))).join("\n"),
+    );
+  }
 }
 
 /** The AjoShield surface the runner calls. Nothing else exists to call. */
@@ -95,7 +147,7 @@ export interface AjoTokenContract {
 export interface ContractConnector {
   connectAjo(address: string, signer: QueueSigner): AjoShieldContract;
   connectToken(address: string, signer: QueueSigner): AjoTokenContract;
-  deployAjo(signer: QueueSigner, nonce: number): Promise<{ address: string; tx: QueuedTx }>;
+  deployAjo(signer: QueueSigner, overrides: TxOverrides): Promise<{ address: string; tx: QueuedTx }>;
 }
 
 export interface AjoArtifacts {
@@ -165,6 +217,13 @@ export async function loadArtifacts(
   if (!ajo.bytecode || ajo.bytecode === "0x") {
     throw new Error("AjoShield artifact has no bytecode; recompile.");
   }
+  const bytecodeBytes = (ajo.bytecode.length - 2) / 2;
+  if (bytecodeBytes > 16_000) {
+    console.warn(
+      `[warn] AjoShield artifact bytecode is ${bytecodeBytes} B (unoptimized Hardhat default profile; optimized is ~11,196 B deployed). ` +
+        `Fresh deploys will cost ~5.07M gas instead of ~2.55M. Run "npm run compile" in the repo root (optimizer now on) before live sessions.`,
+    );
+  }
   return { ajoAbi: ajo.abi, ajoBytecode: ajo.bytecode, tokenAbi: token.abi };
 }
 
@@ -185,13 +244,13 @@ export function ethersConnector(artifacts: AjoArtifacts): ContractConnector {
         signer as never,
       ) as unknown as AjoTokenContract;
     },
-    async deployAjo(signer, nonce) {
+    async deployAjo(signer, overrides) {
       const factory = new ContractFactory(
         artifacts.ajoAbi,
         artifacts.ajoBytecode,
         signer as never,
       );
-      const contract = await factory.deploy({ nonce });
+      const contract = await factory.deploy(overrides);
       const tx = contract.deploymentTransaction();
       if (!tx) throw new Error("deployment transaction missing");
       return { address: await contract.getAddress(), tx: tx as unknown as QueuedTx };
@@ -219,6 +278,8 @@ export interface AjoBotRunnerOptions {
   /** Cap on judge sessions created in a window. Default 20/hour. */
   sessionRateLimit?: { maxPerWindow: number; windowMs: number };
   now?: () => number;
+  /** Fee overrides merged into every tx. Default BSC_TESTNET_GAS. */
+  gas?: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint };
 }
 
 export class AjoBotRunner {
@@ -228,7 +289,12 @@ export class AjoBotRunner {
   private readonly connector: ContractConnector;
   private readonly sessionRateLimit: { maxPerWindow: number; windowMs: number };
   private readonly now: () => number;
+  private readonly gas: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint };
   private sessionStarts: number[] = [];
+
+  private ov(nonce: number, gasLimit: bigint): TxOverrides {
+    return { nonce, ...this.gas, gasLimit };
+  }
 
   constructor(options: AjoBotRunnerOptions) {
     this.bots = options.bots;
@@ -243,6 +309,7 @@ export class AjoBotRunner {
       windowMs: 60 * 60 * 1000,
     };
     this.now = options.now ?? Date.now;
+    this.gas = options.gas ?? { ...BSC_TESTNET_GAS };
     const addrs = new Set(this.bots.map((b) => b.address.toLowerCase()));
     if (addrs.size !== 3) throw new Error("the 3 bots must have distinct addresses");
   }
@@ -289,7 +356,7 @@ export class AjoBotRunner {
     //    nonce stays serialized against every other session.
     let ajoAddress = "";
     await this.bots[0].enqueue("deploy fresh AjoShield", async (signer, nonce) => {
-      const deployed = await this.connector.deployAjo(signer, nonce);
+      const deployed = await this.connector.deployAjo(signer, this.ov(nonce, GAS_LIMITS.deployAjo));
       ajoAddress = deployed.address;
       return deployed.tx;
     });
@@ -299,18 +366,16 @@ export class AjoBotRunner {
     const members = [judgeAddress, ...this.botAddresses];
     await this.bots[0].enqueue("createCircle", async (signer, nonce) => {
       const ajo = this.connector.connectAjo(ajoAddress, signer);
-      return ajo.createCircle(members, contributionTarget, bondTarget, this.tokenAddress, {
-        nonce,
-      });
+      return ajo.createCircle(members, contributionTarget, bondTarget, this.tokenAddress, this.ov(nonce, GAS_LIMITS.createCircle));
     });
 
     // 3. Bots bond in parallel; each bot's own steps stay ordered by
     //    its queue. Encryption binds to (token, bot) for the deposit.
-    await Promise.all(
+    await allOrThrow(
       this.bots.map(async (bot) => {
         await bot.enqueue("faucetMint", async (signer, nonce) => {
           const token = this.connector.connectToken(this.tokenAddress, signer);
-          return token.faucetMint(bot.address, depositPerBot, { nonce });
+          return token.faucetMint(bot.address, depositPerBot, this.ov(nonce, GAS_LIMITS.faucetMint));
         });
         const encDeposit = await this.fhe.encryptUint64({
           contractAddress: this.tokenAddress,
@@ -324,12 +389,12 @@ export class AjoBotRunner {
             encDeposit.handle,
             encDeposit.inputProof,
             "0x",
-            { nonce },
+            this.ov(nonce, GAS_LIMITS.confidentialTransferAndCall),
           );
         });
         await bot.enqueue("postBondFromDeposit", async (signer, nonce) => {
           const ajo = this.connector.connectAjo(ajoAddress, signer);
-          return ajo.postBondFromDeposit({ nonce });
+          return ajo.postBondFromDeposit(this.ov(nonce, GAS_LIMITS.postBondFromDeposit));
         });
       }),
     );
@@ -351,7 +416,7 @@ export class AjoBotRunner {
    */
   async botSubmitRoundFromDeposit(ajoAddress: string, bids: readonly [bigint, bigint, bigint]) {
     const ajo = assertAddress(ajoAddress, "ajoAddress");
-    await Promise.all(
+    await allOrThrow(
       this.bots.map(async (bot, i) => {
         assertUint64(bids[i], `bids[${i}]`);
         const encBid = await this.fhe.encryptUint64({
@@ -361,7 +426,7 @@ export class AjoBotRunner {
         });
         await bot.enqueue("submitFromDeposit", async (signer, nonce) => {
           const contract = this.connector.connectAjo(ajo, signer);
-          return contract.submitFromDeposit(encBid.handle, encBid.inputProof, { nonce });
+          return contract.submitFromDeposit(encBid.handle, encBid.inputProof, this.ov(nonce, GAS_LIMITS.submitFromDeposit));
         });
       }),
     );
@@ -372,7 +437,7 @@ export class AjoBotRunner {
     const ajo = assertAddress(ajoAddress, "ajoAddress");
     await this.bots[0].enqueue("settleRound", async (signer, nonce) => {
       const contract = this.connector.connectAjo(ajo, signer);
-      return contract.settleRound({ nonce });
+      return contract.settleRound(this.ov(nonce, GAS_LIMITS.settleRound));
     });
   }
 
@@ -380,7 +445,7 @@ export class AjoBotRunner {
   async botPostBondDirect(ajoAddress: string, bondValue: bigint) {
     const ajo = assertAddress(ajoAddress, "ajoAddress");
     assertUint64(bondValue, "bondValue");
-    await Promise.all(
+    await allOrThrow(
       this.bots.map(async (bot) => {
         const enc = await this.fhe.encryptUint64({
           contractAddress: ajo,
@@ -389,7 +454,7 @@ export class AjoBotRunner {
         });
         await bot.enqueue("postBond", async (signer, nonce) => {
           const contract = this.connector.connectAjo(ajo, signer);
-          return contract.postBond(enc.handle, enc.inputProof, { nonce });
+          return contract.postBond(enc.handle, enc.inputProof, this.ov(nonce, GAS_LIMITS.postBond));
         });
       }),
     );
@@ -409,7 +474,7 @@ export class AjoBotRunner {
     ],
   ) {
     const ajo = assertAddress(ajoAddress, "ajoAddress");
-    await Promise.all(
+    await allOrThrow(
       this.bots.map(async (bot, i) => {
         assertUint64(plans[i].contribution, `plans[${i}].contribution`);
         assertUint64(plans[i].bid, `plans[${i}].bid`);
@@ -430,7 +495,7 @@ export class AjoBotRunner {
             encContribution.inputProof,
             encBid.handle,
             encBid.inputProof,
-            { nonce },
+            this.ov(nonce, GAS_LIMITS.submit),
           );
         });
       }),
@@ -440,12 +505,12 @@ export class AjoBotRunner {
   /** After cycle end: bots reclaim bond into claimable, then withdraw. */
   async botReclaimAndWithdraw(ajoAddress: string, amounts: readonly [bigint, bigint, bigint]) {
     const ajo = assertAddress(ajoAddress, "ajoAddress");
-    await Promise.all(
+    await allOrThrow(
       this.bots.map(async (bot, i) => {
         assertUint64(amounts[i], `amounts[${i}]`);
         await bot.enqueue("reclaimBond", async (signer, nonce) => {
           const contract = this.connector.connectAjo(ajo, signer);
-          return contract.reclaimBond({ nonce });
+          return contract.reclaimBond(this.ov(nonce, GAS_LIMITS.reclaimBond));
         });
         const enc = await this.fhe.encryptUint64({
           contractAddress: ajo,
@@ -454,7 +519,7 @@ export class AjoBotRunner {
         });
         await bot.enqueue("withdraw", async (signer, nonce) => {
           const contract = this.connector.connectAjo(ajo, signer);
-          return contract.withdraw(enc.handle, enc.inputProof, { nonce });
+          return contract.withdraw(enc.handle, enc.inputProof, this.ov(nonce, GAS_LIMITS.withdraw));
         });
       }),
     );
@@ -483,16 +548,14 @@ async function main(): Promise<void> {
   }
 
   // Public config only. Never put a key or password in the environment.
-  const rpcUrl = process.env.BSC_TESTNET_RPC_URL ?? DEFAULT_RPC_URL;
+  const rpcUrl = await pickRpcUrl(resolveRpcUrls(), { log: console.log });
   const tokenAddress = process.env.AJO_TOKEN_ADDRESS ?? "";
   if (!tokenAddress) {
     throw new Error("Set AJO_TOKEN_ADDRESS (public AjoTestToken address) before starting.");
   }
   assertAddress(tokenAddress, "AJO_TOKEN_ADDRESS");
 
-  const provider = new JsonRpcProvider(rpcUrl, Number(BSC_TESTNET_CHAIN_ID), {
-    staticNetwork: true,
-  });
+  const provider = createBscProvider(rpcUrl);
   const network = await provider.getNetwork();
   if (network.chainId !== BSC_TESTNET_CHAIN_ID) {
     throw new Error(`Expected BSC testnet (97), connected to chainId ${network.chainId}`);
@@ -508,7 +571,7 @@ async function main(): Promise<void> {
   }
 
   const fhe = new ZamaFheSdkAdapter({ chainId: 97, rpcUrl });
-  await fhe.init(); // throws until the 22 Dec workshop wiring lands
+  await fhe.init();
 
   const runner = new AjoBotRunner({
     bots: [
@@ -521,9 +584,8 @@ async function main(): Promise<void> {
     connector: ethersConnector(artifacts),
   });
   console.log("AjoBotRunner ready for judge sessions.", { bots: runner.botAddresses });
-  // January: mount `runner` in a long-lived HTTP service so keystores
-  // unlock once at boot and the FHE client stays cached. Deliberately
-  // no server yet; session creation is driven by the demo UI backend.
+  // HTTP service lives in server.ts (npm run server): keystores unlock
+  // once at boot and the FHE client stays cached.
 }
 
 const isMain = process.argv[1] === fileURLToPath(import.meta.url);

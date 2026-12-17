@@ -7,7 +7,8 @@
   "private": true,
   "scripts": {
     "serve": "node e2e/serve-demo.mjs",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "build:live": "NODE_PATH=$PWD/../bot-runner/node_modules ../bot-runner/node_modules/.bin/esbuild live-client.src.ts --bundle --format=iife --platform=browser --external:node:* --outfile=live-sdk.bundle.js --log-level=warning"
   },
   "version": "0.1.0"
 }

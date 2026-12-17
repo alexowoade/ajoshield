@@ -11,9 +11,15 @@
     "start": "tsx src/runner.ts",
     "check": "tsx src/runner.ts --check",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test test/*.test.ts"
+    "test": "tsx --test test/*.test.ts",
+    "server": "tsx src/server.ts",
+    "smoke": "tsx src/smokeBscTestnet.ts",
+    "live-round": "tsx src/liveRound.ts",
+    "create-bots": "tsx src/createBotKeystores.ts",
+    "verify-decrypt": "EXISTING_AJO=0xC31B974439e9f47BC14061Cf11Af827Fd6e44feb EXPECTED_JUDGE_CLAIMABLE=0 EXPECTED_JUDGE_BOND=50 tsx src/liveRound.ts"
   },
   "dependencies": {
+    "@zama-fhe/sdk": "3.9.2",
     "ethers": "6.17.0"
   },
   "devDependencies": {

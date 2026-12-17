@@ -39,11 +39,10 @@ in an external draft and rejected.
 - `src/botQueue.ts` — per-bot FIFO queue, pending-nonce tracking,
   resync after any failure, max-depth + sliding-window rate caps.
   Bots run in parallel; one bot never collides with itself.
-- `src/fheAdapter.ts` — typed adapter slot for `@fhevm/sdk` 0.14.9.
-  `ZamaFheSdkAdapter` throws until the 22 Dec 2026 Zama workshop
-  verifies the SDK import, BSC testnet preset and relayer config.
-  `MockFheAdapter` is test-only hash handles, NOT ciphertexts; the
-  live InputVerifier would reject them. Never seed a chain with it.
+- `src/fheAdapter.ts` — real `@zama-fhe/sdk` 3.9.2 adapter
+  (signerless encrypt + public decrypt, `warmup()` for boot-time
+  KMS verification). `MockFheAdapter` is test-only hash handles,
+  NOT ciphertexts; never seed a chain with it.
 - `src/runner.ts` — `AjoBotRunner.createJudgeSession`,
   `botSubmitRoundFromDeposit`, `settleRound`, direct-path helpers,
   session rate cap (default 20/hour) so sessions cannot drain bot
@@ -55,10 +54,10 @@ in an external draft and rejected.
 npm install
 npm run check       # validate artifacts/ABI surface, unlocks nothing
 npm run typecheck
-npm test            # 16 unit tests: queue, keystore, adapter, runner encoding
+npm test            # 22 unit tests: queue, keystore, adapter, runner, server, live-round helpers
 ```
 
-Live start (after 22 Dec adapter wiring + 21 Dec deployment):
+Live start (contracts deployed 17 Dec, SDK wired 17 Dec):
 
 ```sh
 AJO_TOKEN_ADDRESS=0x... npm start
@@ -66,14 +65,40 @@ AJO_TOKEN_ADDRESS=0x... npm start
 ```
 
 `main()` checks chain 97, unlocks the three keystores, prints bot
-addresses and tBNB balances, then initializes the FHE adapter, which
-currently throws by design. January: mount the runner in a long-lived
-Node service so keystores unlock once and the FHE client stays cached;
-do not run it per request or on an edge worker.
+addresses and tBNB balances, then initializes the FHE adapter.
+Mount the runner in a long-lived Node service (`npm run server`)
+so keystores unlock once and the FHE client stays cached; do not
+run it per request or on an edge worker.
 
-## Still stubbed
+## Still open
 
-- Real `@fhevm/sdk` 0.14.9 encryption (workshop, 22 Dec).
-- HTTP service / demo UI backend that calls `createJudgeSession`.
-- Judge-side faucet/deposit/bond/bid UI (judge signs their own txs).
-- Nothing deployed, no keys created, no tBNB spent by this code yet.
+- Judge-side faucet/deposit/bond/bid UI wiring (judge signs own txs);
+  browser bundle built but NOT load-tested.
+- Public hosting for the bot API (reverse proxy/tunnel decision).
+- Full live Round 0 proof: see LIVE-ROUND.md (`npm run create-bots`,
+  fund 0.03 tBNB each, `BOT_SHARED_PASSWORD=1 npm run live-round`).
+
+## SDK wiring (17 Dec 2026)
+Real @zama-fhe/sdk 3.9.2 adapter (signerless encrypt + public decrypt,
+node() transport, bscTestnet preset). Live encrypt proven 17 Dec:
+handle 0x294069a2...610500, proof 230 bytes, 92s first call incl KMS
+fetch. EIP-712 user decryption (`decryptValues`, signer-bound SDK
+instance) runs only in the operator live-round script with the judge
+keystore; the shared server never user-decrypts, production belongs
+in the judge browser.
+- `npm run smoke` live encrypt check (cold + warm timing), no keystores/tx.
+- `npm run server` judge API on HOST:PORT (default 127.0.0.1:8787),
+  warms KMS keys at boot before listening. Session token auth;
+  public hosting needs reverse proxy + bot keystores funded ~0.03 tBNB each.
+- `npm run create-bots` + `npm run live-round`: full live Round 0
+  (judge bond, sealed bids, settle, potFullProof public decrypt,
+  judge user-decrypt own claimable + peer ACL-denied check).
+  `EXISTING_AJO=0xC31B974439e9f47BC14061Cf11Af827Fd6e44feb
+  EXPECTED_JUDGE_CLAIMABLE=0 npm run live-round` rechecks user
+  decryption on the settled 17 Dec session, no tx, judge password
+  only. Live Round 0 PASS 17 Dec: cold encrypt 43,932 ms, warm
+  8,736 ms, settle 5,343 ms, public decrypt 6,442 ms potFull=true.
+  Top up bot1 0.06 tBNB before more sessions (see LIVE-ROUND.md).
+  Every tx pins BSC gas tip (maxFee 2 gwei, priority 1 gwei, explicit per-call gasLimit headroom (exact estimates OOG-reverted 17 Dec)).
+- Tests 34/34. Browser bundle: `cd ../demo-ui && npm run build:live`
+  builds 11MB IIFE, NOT load-tested; WASM/worker + COOP/COEP check pending.

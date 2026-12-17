@@ -141,18 +141,44 @@ queues with resync and rate caps, and `createJudgeSession`, which
 deploys a fresh AjoShield per judge ([judge, bot1, bot2, bot3]) so no
 judge inherits a previous judge's active circle. Bots faucet, deposit
 via `confidentialTransferAndCall`, `postBondFromDeposit`, then
-`submitFromDeposit` sealed bids per round. The `@fhevm/sdk` 0.14.9
-adapter is a typed stub that throws until the 22 Dec workshop verifies
-the SDK surface; the mock adapter is test-only and never seeds a
-chain. Bot-runner unit tests: 16/16 (queue serialization/nonce resync,
-keystore loading, adapter stub/mock, runner call encoding against the
-real ABI). See `bot-runner/README.md`.
+`submitFromDeposit` sealed bids per round. Real `@zama-fhe/sdk` 3.9.2
+adapter wired 17 Dec 2026 (signerless encrypt + public decrypt,
+`node()` transport, bscTestnet preset; EIP-712 user decryption via a
+signer-bound instance in the operator live-round script only, never
+the shared judge API server). The mock adapter is test-only and never
+seeds a chain. Bot-runner unit tests: 34/34. See
+`bot-runner/README.md` and `bot-runner/LIVE-ROUND.md`.
 
-## Deploy (later, not yet)
+## Deployed: BSC Testnet (17 Dec 2026)
 
-`script/Deploy.s.sol` is ready but **not run**: deployment needs Alex's
-explicit go and a funded BSC testnet key via forge keystore. Nothing is
-deployed, registered or spent.
+Both contracts are live on BSC Testnet (chain ID 97), deployed at block
+149063604 for 0.003693757 tBNB total gas, and `exact_match`-verified on
+Sourcify. A live FHE smoke (`faucetMint`) succeeded on chain 97 and
+stored a non-zero `euint64` handle.
+
+Full live Round 0 passed end to end 17 Dec 2026 on chain 97: fresh
+session `0xC31B974439e9f47BC14061Cf11Af827Fd6e44feb`, 4-member
+bonding, 4 real encrypted bids, homomorphic `settleRound()`
+(`roundSettled[0]=true`, `currentRound=1`), and live relayer public
+decryption `potFull=true` with a 489-byte KMS proof, winner sealed.
+Measured: cold encrypt 43,932 ms, warm encrypt 8,736 ms, session +
+3-bot bond 49,693 ms, 4 submissions 35,224 ms, settle 5,343 ms,
+public decrypt 6,442 ms. EIP-712 user decryption (judge own
+`claimableOf`, peer ACL-denied) is wired in `liveRound.ts`
+(`EXISTING_AJO=...` mode rechecks the settled session with no new
+round); its live result is recorded in `bot-runner/LIVE-ROUND.md`
+once run. Remaining: browser Live Mode bundle load test + bot API
+hosting, then submission packaging.
+
+| Item | Value |
+|---|---|
+| Network / block | BSC Testnet (chain ID 97), block 149063604 |
+| AjoTestToken | `0xEd2E15B9455552C912C2622269d8cBB8004D94b1` ([Sourcify exact_match](https://sourcify.dev/#/lookup/0xEd2E15B9455552C912C2622269d8cBB8004D94b1), [BscScan](https://testnet.bscscan.com/address/0xEd2E15B9455552C912C2622269d8cBB8004D94b1)) |
+| AjoTestToken deploy tx | `0x6b37737f7dafd4a446147e14a7e1af9fe70d4d5384fd9a8b34551794918fd8d6` |
+| AjoShield | `0x646B80b47483548e2EF4A3254a1257D70A0061A8` ([Sourcify exact_match](https://sourcify.dev/#/lookup/0x646B80b47483548e2EF4A3254a1257D70A0061A8), [BscScan](https://testnet.bscscan.com/address/0x646B80b47483548e2EF4A3254a1257D70A0061A8)) |
+| AjoShield deploy tx | `0x17906e1928c5508c7170612d01d0cd0150cbdce74329af3c444c29e0438ac517` |
+| Live FHE smoke tx (`faucetMint`) | `0xbaf8f3fc8133958434e9500687f9d7a1accd9da2bee9381b36ed6787656df4ec` (150,433 gas) |
+| Stored chain 97 `euint64` handle | `0x81e0e93762aff77657edd7f3255678c43adc409f5eff00000000000000610500` |
 
 ## Workshop questions, 22 Dec 11:00 WAT
 

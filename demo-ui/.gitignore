@@ -1,3 +1,4 @@
-node_modules/
-test-results/
+live-sdk.bundle.js
+
 playwright-report/
+test-results/
