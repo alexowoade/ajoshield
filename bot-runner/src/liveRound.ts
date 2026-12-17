@@ -5,15 +5,25 @@
  *   bots faucet/deposit/bond (runner), judge faucet/deposit/bond
  *   phase Active -> sealed bids (bots + judge) -> settleRound
  *   potFullProof(0) handle -> public decrypt (expect true)
+ *   v2: verifyPotFull(0, abiEncodedClearValues, decryptionProof)
+ *   anchors that decryption on-chain (skipped with a log on a v1 ABI);
+ *   cleanStanding decrypt only when phase is Complete (a settled
+ *   Round 0 circle is still Active, so it skips gracefully).
  *   EIP-712 user decrypt: judge decrypts own claimableOf (permit
  *   signed by judge keystore), then judge trying bot1's claimableOf
  *   must be ACL-denied (negative peer check)
  *
- * Existing-session mode (no new round, no tx, judge password only):
+ * Existing-session mode (no new round, judge password only):
  *   EXISTING_AJO=0xC31B974439e9f47BC14061Cf11Af827Fd6e44feb npm run live-round
- * runs only the user-decrypt checks against that settled session
- * (peer defaults to bot1, override PEER_ADDRESS; optional
- * EXPECTED_JUDGE_CLAIMABLE=0 asserts the value).
+ * runs the user-decrypt checks against that settled session (peer
+ * defaults to bot1, override PEER_ADDRESS; optional
+ * EXPECTED_JUDGE_CLAIMABLE=0 / EXPECTED_JUDGE_BOND=50 assert values).
+ * On a v2 deployment whose potFull is not yet verified on-chain it
+ * also sends ONE verifyPotFull tx from the judge keystore; on the
+ * pre-v2 live circle those reads are unavailable and it skips with a
+ * log, sending nothing. User-decrypt + ACL-denial proof against the
+ * live circle was already completed 17 Dec (own claimable 0, bond 50;
+ * peer/dividend/slot13 denied) and is not re-claimed here.
  *
  * Judge is Alex's existing ajoshield_deployer keystore, so no browser
  * wallet is needed for this proof round. Winner stays sealed: only
@@ -44,12 +54,16 @@ import {
   BSC_TESTNET_CHAIN_ID,
   BSC_TESTNET_GAS,
   GAS_LIMITS,
+  ajoCapabilities,
+  durationsFromEnv,
+  factoryAddressFromEnv,
   ethersConnector,
   loadArtifacts,
+  readMissingMembers,
 } from "./runner.js";
 import { createBscProvider, pickRpcUrl, resolveRpcUrls, retryRead } from "./rpc.js";
 
-export const PHASES = ["Setup", "Bonding", "Active", "Complete"] as const;
+export const PHASES = ["Setup", "Bonding", "Active", "Complete", "Aborted"] as const;
 export const MIN_BOT_WEI = 15_000_000_000_000_000n; // 0.015 tBNB
 export const MIN_BOT1_WEI = 20_000_000_000_000_000n; // bot1 deploys fresh AjoShield: upfront 6.5M*2gwei=0.013, actual up to ~0.0051 unoptimized + createCircle/deposit/bond/bid/settle
 export const MIN_JUDGE_WEI = 10_000_000_000_000_000n; // 0.01 tBNB
@@ -116,6 +130,100 @@ export interface UserDecryptor {
     contractAddress: string;
     handle: HexBytes;
   }): Promise<bigint>;
+  decryptUserBool?(params: {
+    signer: Signer;
+    contractAddress: string;
+    handle: HexBytes;
+  }): Promise<boolean>;
+}
+
+/** Minimal v2 potFull surface; every member optional (v1 ABI has none). */
+export interface PotFullVerifier {
+  potFullVerified?: (round: bigint) => Promise<boolean>;
+  potFullOutcome?: (round: bigint) => Promise<boolean>;
+  /** Sends verifyPotFull and resolves with its tx hash. */
+  verifyPotFull?: (
+    round: bigint,
+    pub: { abiEncodedClearValues: string; decryptionProof: string },
+  ) => Promise<{ txHash: string }>;
+}
+
+export interface VerifyPotFullResult {
+  status: "verified" | "already-verified" | "skipped-v1";
+  txHash?: string;
+  outcome?: boolean;
+}
+
+/**
+ * Anchor a public potFull decryption on-chain via v2 verifyPotFull.
+ * Idempotent: an already-verified round sends no second tx. A v1 ABI
+ * (no verifyPotFull) skips with a log instead of failing the round.
+ * Winner stays sealed either way: only the pot-full bit is public.
+ */
+export async function verifyPotFullOnChain(params: {
+  ajo: PotFullVerifier;
+  round: bigint;
+  pub: { value: boolean; abiEncodedClearValues: string; decryptionProof: string };
+  log?: (line: string) => void;
+}): Promise<VerifyPotFullResult> {
+  const log = params.log ?? console.log;
+  const { ajo, round, pub } = params;
+  if (!ajo.verifyPotFull) {
+    log(`[v2] verifyPotFull not in artifact ABI (v1 contract); potFull=${pub.value} not anchored on-chain`);
+    return { status: "skipped-v1" };
+  }
+  if (ajo.potFullVerified && (await ajo.potFullVerified(round))) {
+    const outcome = ajo.potFullOutcome ? await ajo.potFullOutcome(round) : undefined;
+    log(`[v2] potFull[${round}] already verified on-chain outcome=${outcome}; no tx sent`);
+    return { status: "already-verified", outcome };
+  }
+  const { txHash } = await ajo.verifyPotFull(round, pub);
+  const outcome = ajo.potFullOutcome ? await ajo.potFullOutcome(round) : undefined;
+  if (outcome !== undefined && outcome !== pub.value) {
+    throw new Error(
+      `verifyPotFull outcome ${outcome} != public decrypt ${pub.value} (tx ${txHash})`,
+    );
+  }
+  log(`[v2] verifyPotFull(${round}) tx=${txHash} outcome=${outcome ?? pub.value}`);
+  return { status: "verified", txHash, outcome };
+}
+
+/**
+ * cleanStanding self-decrypt, only at phase Complete (the handle is
+ * computed at final settle). Mid-cycle it skips with a log and returns
+ * null: the existing settled Round 0 circle is Active, so this must
+ * never fail that check.
+ */
+export async function maybeCheckCleanStanding(params: {
+  phase: number;
+  ajo: { cleanStandingOf?: (member: string) => Promise<string> };
+  fhe: UserDecryptor;
+  ajoAddress: string;
+  judge: { address: string; signer: Signer };
+  log?: (line: string) => void;
+}): Promise<boolean | null> {
+  const log = params.log ?? console.log;
+  if (params.phase !== 3) {
+    log(
+      `[v2] cleanStanding skipped: phase=${PHASES[params.phase] ?? params.phase} (only decryptable after Complete)`,
+    );
+    return null;
+  }
+  if (!params.ajo.cleanStandingOf || !params.fhe.decryptUserBool) {
+    log("[v2] cleanStanding skipped: cleanStandingOf/decryptUserBool unavailable (v1 ABI)");
+    return null;
+  }
+  const handle = assertHandle(
+    await params.ajo.cleanStandingOf(params.judge.address),
+    "judge cleanStandingOf handle",
+  );
+  const clean = await params.fhe.decryptUserBool({
+    signer: params.judge.signer,
+    contractAddress: assertAddress(params.ajoAddress, "ajoAddress"),
+    handle,
+  });
+  log(`[v2] judge cleanStanding=${clean} (one bit; bids/shortfalls stay sealed)`);
+  return clean;
 }
 
 /**
@@ -227,7 +335,7 @@ async function main(): Promise<void> {
   // not hang after unlocking keystores (17 Dec timeout).
   const rpcUrl = await pickRpcUrl(resolveRpcUrls(), { log: console.log });
   const tokenAddress =
-    process.env.AJO_TOKEN_ADDRESS ?? "0xEd2E15B9455552C912C2622269d8cBB8004D94b1";
+    process.env.AJO_TOKEN_ADDRESS ?? "0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B";
   const botBids = parseBids(process.env.BOT_BIDS);
   const judgeBid = BigInt(process.env.JUDGE_BID ?? "20");
   assertUint64(judgeBid, "JUDGE_BID");
@@ -239,14 +347,19 @@ async function main(): Promise<void> {
   const artifacts = await loadArtifacts();
   const connector = ethersConnector(artifacts);
 
-  // Existing settled session: user-decrypt checks only. No bots, no
-  // balance floors, no transactions, judge password only.
+  // Existing settled session: user-decrypt checks. No bots, no balance
+  // floors, judge password only (plus the possible one verifyPotFull
+  // tx documented in the header).
   if (process.env.EXISTING_AJO) {
     const ajoAddress = assertAddress(process.env.EXISTING_AJO, "EXISTING_AJO");
     const peerAddress = assertAddress(process.env.PEER_ADDRESS ?? BOT1_ADDRESS, "PEER_ADDRESS");
     const expectedRaw = process.env.EXPECTED_JUDGE_CLAIMABLE;
     if (expectedRaw !== undefined && !/^\d+$/.test(expectedRaw)) {
       throw new Error(`EXPECTED_JUDGE_CLAIMABLE must be a non-negative integer, got "${expectedRaw}"`);
+    }
+    const expectedBondRaw = process.env.EXPECTED_JUDGE_BOND;
+    if (expectedBondRaw !== undefined && !/^\d+$/.test(expectedBondRaw)) {
+      throw new Error(`EXPECTED_JUDGE_BOND must be a non-negative integer, got "${expectedBondRaw}"`);
     }
     const [judge] = await loadKeystores(provider, ["ajoshield_deployer"]);
     const ajo = new Contract(ajoAddress, artifacts.ajoAbi, provider);
@@ -256,6 +369,56 @@ async function main(): Promise<void> {
     );
     if (!settled) throw new Error("roundSettled[0] is false; user-decrypt check needs a settled round");
     const fhe = new ZamaFheSdkAdapter({ chainId: 97, rpcUrl });
+    // v2: anchor potFull on-chain if this deployment supports it and it
+    // is not verified yet. Pre-v2 deployments revert these reads; that
+    // is expected for the live Round 0 circle, so skip, never fail.
+    const caps = ajoCapabilities(artifacts.ajoAbi);
+    if (caps.hasVerifyPotFull) {
+      // Only the capability read is skippable (pre-v2 deployment). Once
+      // it answers "not verified", a failed verify tx fails loud.
+      let already: boolean | null = null;
+      try {
+        already = (await ajo.potFullVerified(0n)) as boolean;
+      } catch (err) {
+        console.log(
+          `[v2] potFullVerified read unavailable (pre-v2 deployment?); skipping on-chain verify: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      if (already !== null) {
+        if (already) {
+          console.log(
+            `[v2] potFull[0] already verified on-chain outcome=${await ajo.potFullOutcome(0n)}; no tx sent`,
+          );
+        } else {
+          const potHandle = assertHandle((await ajo.potFullProof(0)) as string, "potFullProof[0]");
+          const pub = await fhe.decryptPublicBool(potHandle);
+          const judgeAjo = new Contract(ajoAddress, artifacts.ajoAbi, judge.signer);
+          await verifyPotFullOnChain({
+            ajo: {
+              potFullVerified: async (r) => (await ajo.potFullVerified(r)) as boolean,
+              potFullOutcome: async (r) => (await ajo.potFullOutcome(r)) as boolean,
+              verifyPotFull: async (r, proof) => {
+                const tx = await judgeAjo.verifyPotFull(
+                  r,
+                  proof.abiEncodedClearValues,
+                  proof.decryptionProof,
+                  { ...BSC_TESTNET_GAS, gasLimit: GAS_LIMITS.verifyPotFull },
+                );
+                const receipt = await tx.wait();
+                if (!receipt || receipt.status !== 1) {
+                  throw new Error(`verifyPotFull reverted (tx ${tx.hash})`);
+                }
+                return { txHash: tx.hash as string };
+              },
+            },
+            round: 0n,
+            pub,
+          });
+        }
+      }
+    } else {
+      console.log("[v2] verifyPotFull not in artifact ABI (v1); existing-session check sends no tx");
+    }
     const { judgeClaimable } = await runUserDecryptChecks({
       fhe,
       ajo: {
@@ -269,6 +432,16 @@ async function main(): Promise<void> {
       judge,
       peerAddress,
       expectedJudgeClaimable: expectedRaw === undefined ? undefined : BigInt(expectedRaw),
+      expectedJudgeBond: expectedBondRaw === undefined ? undefined : BigInt(expectedBondRaw),
+    });
+    await maybeCheckCleanStanding({
+      phase: Number(await ajo.phase()),
+      ajo: caps.hasCleanStanding
+        ? { cleanStandingOf: async (a: string) => (await ajo.cleanStandingOf(a)) as string }
+        : {},
+      fhe,
+      ajoAddress,
+      judge,
     });
     console.log(
       `[done] USER DECRYPT + ACL DENIALS PASS ajo=${ajoAddress} judgeClaimable=${judgeClaimable} peer=ACL-denied winner=sealed`,
@@ -308,6 +481,7 @@ async function main(): Promise<void> {
   await fhe.encryptUint64({ contractAddress: tokenAddress, userAddress: judge.address, value: 450n });
   console.log(`[timing] warm encrypt (KMS cached): ${Date.now() - tWarm} ms`);
 
+  const durations = durationsFromEnv();
   const runner = new AjoBotRunner({
     bots: [
       BotTxQueue.fromLoadedBot(bots[0]),
@@ -317,14 +491,34 @@ async function main(): Promise<void> {
     tokenAddress,
     fhe,
     connector,
+    ajoAbi: artifacts.ajoAbi,
+    ...durations,
+    factoryAddress: factoryAddressFromEnv(),
+    factoryAbi: artifacts.factoryAbi,
+    deadlineReader: async (ajoAddress) => {
+      const c = new Contract(ajoAddress, artifacts.ajoAbi, provider);
+      const caps = ajoCapabilities(artifacts.ajoAbi);
+      if (!caps.hasDeadlines) return {};
+      return {
+        bondDeadline: (await c.bondDeadline()) as bigint,
+        roundDeadline: (await c.roundDeadline()) as bigint,
+      };
+    },
+    missingMembersReader: async (ajoAddress) =>
+      ajoCapabilities(artifacts.ajoAbi).hasAutoFill
+        ? readMissingMembers(new Contract(ajoAddress, artifacts.ajoAbi, provider) as never)
+        : { missing: [] },
   });
+  console.log(
+    `[v2] durations round=${durations.roundDuration}s bond=${durations.bondDuration}s (env AJO_ROUND_DURATION_SEC/AJO_BOND_DURATION_SEC)`,
+  );
   const judgeQueue = BotTxQueue.fromLoadedBot(judge);
   const ov = (nonce: number, gasLimit: bigint) => ({ nonce, ...BSC_TESTNET_GAS, gasLimit });
 
   const tSession = Date.now();
   const session = await runner.createJudgeSession({ judgeAddress: judge.address });
   console.log(
-    `[session] ajo=${session.ajoAddress} judge=${session.judgeAddress} bots=${session.botAddresses.join(",")} depositPerBot=${session.depositPerBot} (${Date.now() - tSession} ms, bots bonded)`,
+    `[session] ajo=${session.ajoAddress} judge=${session.judgeAddress} bots=${session.botAddresses.join(",")} depositPerBot=${session.depositPerBot} roundDuration=${session.roundDuration}s bondDuration=${session.bondDuration}s bondDeadline=${session.bondDeadline ?? "n/a"} (${Date.now() - tSession} ms, bots bonded)`,
   );
   const ajo = new Contract(session.ajoAddress, artifacts.ajoAbi, provider);
   console.log(
@@ -388,8 +582,22 @@ async function main(): Promise<void> {
   const tDec = Date.now();
   const pub = await fhe.decryptPublicBool(potHandle);
   console.log(
-    `[timing] public decrypt potFullProof[0]: ${Date.now() - tDec} ms value=${pub.value} proofBytes=${(pub.decryptionProof.length - 2) / 2}`,
+    `[timing] public decrypt potFullProof[0]: ${Date.now() - tDec} ms value=${pub.value} proofBytes=${(pub.decryptionProof.length - 2) / 2} clearBytes=${(pub.abiEncodedClearValues.length - 2) / 2}`,
   );
+  // Anchor the decryption on-chain before asserting its value, so even
+  // a false potFull would be proven, not just reported.
+  const caps = ajoCapabilities(artifacts.ajoAbi);
+  await verifyPotFullOnChain({
+    ajo: caps.hasVerifyPotFull
+      ? {
+          potFullVerified: async (r) => (await ajo.potFullVerified(r)) as boolean,
+          potFullOutcome: async (r) => (await ajo.potFullOutcome(r)) as boolean,
+          verifyPotFull: (r, proof) => runner.verifyPotFull(session.ajoAddress, r, proof),
+        }
+      : {},
+    round: 0n,
+    pub,
+  });
   if (pub.value !== true) {
     throw new Error("potFullProof decrypted false: pot did not reach full target");
   }
@@ -410,6 +618,15 @@ async function main(): Promise<void> {
     peerAddress: bots[0].address,
     expectedJudgeClaimable: expectedJudgeClaimable(judgeBid, botBids),
     expectedJudgeBond: 50n, // bondTarget default; deposit covers contribution, no auto-cover
+  });
+  await maybeCheckCleanStanding({
+    phase: Number(await ajo.phase()),
+    ajo: caps.hasCleanStanding
+      ? { cleanStandingOf: async (a: string) => (await ajo.cleanStandingOf(a)) as string }
+      : {},
+    fhe,
+    ajoAddress: session.ajoAddress,
+    judge,
   });
   console.log(
     `[done] LIVE ROUND 0 PASS ajo=${session.ajoAddress} token=${tokenAddress} potFull=true userDecrypt=pass peer=ACL-denied winner=sealed`,

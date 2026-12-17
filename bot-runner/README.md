@@ -54,13 +54,13 @@ in an external draft and rejected.
 npm install
 npm run check       # validate artifacts/ABI surface, unlocks nothing
 npm run typecheck
-npm test            # 22 unit tests: queue, keystore, adapter, runner, server, live-round helpers
+npm test            # 43 unit tests: queue, keystore, adapter, runner, server, live-round helpers
 ```
 
-Live start (contracts deployed 17 Dec, SDK wired 17 Dec):
+Live start (v2 contracts deployed 17 Dec, SDK wired 17 Dec):
 
 ```sh
-AJO_TOKEN_ADDRESS=0x... npm start
+AJO_TOKEN_ADDRESS=0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B AJO_FACTORY_ADDRESS=0x467453E2B7193A0eb0537477F1C7899C83E58c88 npm start
 # optional: BSC_TESTNET_RPC_URL, BOT_KEYSTORE_DIR, BOT_SHARED_PASSWORD=1
 ```
 
@@ -92,13 +92,20 @@ in the judge browser.
   public hosting needs reverse proxy + bot keystores funded ~0.03 tBNB each.
 - `npm run create-bots` + `npm run live-round`: full live Round 0
   (judge bond, sealed bids, settle, potFullProof public decrypt,
-  judge user-decrypt own claimable + peer ACL-denied check).
-  `EXISTING_AJO=0xC31B974439e9f47BC14061Cf11Af827Fd6e44feb
-  EXPECTED_JUDGE_CLAIMABLE=0 npm run live-round` rechecks user
-  decryption on the settled 17 Dec session, no tx, judge password
-  only. Live Round 0 PASS 17 Dec: cold encrypt 43,932 ms, warm
-  8,736 ms, settle 5,343 ms, public decrypt 6,442 ms potFull=true.
-  Top up bot1 0.06 tBNB before more sessions (see LIVE-ROUND.md).
+  on-chain `verifyPotFull`, judge user-decrypt own claimable + peer
+  ACL-denied check). Carry the v2 addresses explicitly:
+  `AJO_TOKEN_ADDRESS=0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B
+  AJO_FACTORY_ADDRESS=0x467453E2B7193A0eb0537477F1C7899C83E58c88
+  BOT_SHARED_PASSWORD=1 npm run live-round`.
+  `EXISTING_AJO=0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A
+  EXPECTED_JUDGE_CLAIMABLE=0 EXPECTED_JUDGE_BOND=50 npm run
+  live-round` rechecks user decryption on the settled v2 session, no
+  tx, judge password only. Live v2 Round 0 PASS 17 Dec through the
+  factory: cold encrypt 33,382 ms, warm 8,920 ms, settle 7,588 ms,
+  public decrypt 6,526 ms potFull=true, `verifyPotFull(0)` tx
+  `0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b`.
+  (v1 PASS earlier 17 Dec: session
+  `0xC31B974439e9f47BC14061Cf11Af827Fd6e44feb`, settle 5,343 ms.)
   Every tx pins BSC gas tip (maxFee 2 gwei, priority 1 gwei, explicit per-call gasLimit headroom (exact estimates OOG-reverted 17 Dec)).
-- Tests 34/34. Browser bundle: `cd ../demo-ui && npm run build:live`
+- Tests 43/43. Browser bundle: `cd ../demo-ui && npm run build:live`
   builds 11MB IIFE, NOT load-tested; WASM/worker + COOP/COEP check pending.

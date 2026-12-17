@@ -1,0 +1,79 @@
+# AjoShield Goldsky Turbo pipeline (v2, not yet deployed/run).
+#
+# Honest scope: this indexes Zama decrypted TOKEN transfers for the
+# canonical BSC testnet cUSDCMock, for wallets that delegated decrypt
+# access to the Goldsky delegate key. It cannot read AjoShield
+# internal handles (sealed bids, claimable, bond, dividend,
+# cleanStanding, hasWon): those ACLs never grant Goldsky anything.
+# This is token-transfer indexing, not AjoShield circle analytics.
+#
+# DELEGATE-KEY WARNING: the delegate key is readable by the Goldsky
+# platform. Only ever delegate from a dedicated, unfunded key created
+# solely for indexing. Never delegate from a member wallet, a deployer
+# wallet, or any wallet holding funds or cleanStanding grants.
+# Delegation reveals that wallet's decrypted token transfers to the
+# platform; treat it as permanent for indexed history.
+#
+# Canonical BSC testnet (chain 97) addresses, read-only verified
+# 17 Dec 2026, re-confirm at the 22 Dec Zama workshop:
+#   registry:  0x84c5B9669b1BA109D31096c64AFEF1473Ac4Db43
+#   cUSDCMock: 0xbD875FBC6048461f703691793049Da082CeF9e78
+#   USDCMock:  0xf468c93b4f9c5fc72698d0674b7c5c61ced124dc
+# NEVER use 0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639 here: that is a
+# Sepolia cUSDCMock address with zero code on BSC testnet chain 97.
+#
+# AjoTestToken is deliberately NOT listed: include it only if its
+# ConfidentialTransfer event is verified topic-compatible with
+# ERC-7984 indexing. Until then, cUSDCMock only.
+#
+# Status: config only. No pipeline has been deployed and no indexing
+# result is claimed until a run on chain 97 is recorded with its
+# pipeline id. Confirm exact Goldsky Turbo schema fields against
+# current Goldsky docs before first deploy; field names below follow
+# the zama.decrypted_transfers dataset shape.
+
+name: ajoshield-cusdc-decrypted-transfers
+version: 1
+chain_id: 97
+dataset: zama.decrypted_transfers
+description: >-
+  Decrypted cUSDCMock token transfers on BSC testnet (chain 97) for
+  wallets that delegated to the Goldsky delegate key. Token transfers
+  only; AjoShield internal encrypted state is not indexed and is not
+  readable by Goldsky.
+
+sources:
+  - dataset: zama.decrypted_transfers
+    chain_id: 97
+    tokens:
+      # cUSDCMock (Confidential USDC (Mock), 6 decimals) on BSC testnet.
+      - address: "0xbD875FBC6048461f703691793049Da082CeF9e78"
+        symbol: cUSDCMock
+        decimals: 6
+
+# Wallets whose transfers get decrypted are exactly those that
+# delegated ACL access to the delegate key. No delegation, no
+# decryption. Keep this list to dedicated unfunded indexing wallets.
+delegate:
+  # Dedicated unfunded delegate key only (see warning above).
+  # Address filled in at deploy time from the indexing wallet;
+  # never a member or deployer address, never a secret in this file.
+  address: null
+  dedicated_unfunded_key_only: true
+
+transforms:
+  - name: cusdc_transfers
+    sql: >
+      SELECT chain_id, block_number, block_timestamp, transaction_hash,
+             log_index, token_address, from_address, to_address, amount
+      FROM zama.decrypted_transfers
+      WHERE chain_id = 97
+        AND token_address = '0xbD875FBC6048461f703691793049Da082CeF9e78'
+
+sinks:
+  - name: cusdc_transfers_sink
+    type: postgres
+    table: cusdc_decrypted_transfers
+    # Connection details are supplied at deploy time via Goldsky
+    # secrets, never committed here.
+    secret_name: ajoshield_goldsky_postgres

@@ -109,3 +109,72 @@ Bots load V3 keystores in memory (ethers fromEncryptedJson), no .env.
 Corrections to pasted commands: our script is script/Deploy.s.sol and
 rpc alias is bsc_testnet. @fhevm/sdk vs @zama-fhe/sdk layering claim
 unverified locally; confirm exact surface at workshop.
+
+## v2 redeploy: DONE 17 Dec 2026 (live proof below; three smokes remain)
+
+One bundled v2 redeploy (liveness + verifyPotFull + cleanStanding,
+plus factory) was broadcast 17 Dec 2026 on Alex's word, ahead of the
+22 Dec workshop. Canonical cUSDCMock addresses and HCU caps still to
+re-confirm at the workshop.
+
+- [x] Local gates green on Alex's PC 17 Dec: 72/72 total, Hardhat
+      17/17, Foundry HCU 9/9, bot-runner 43/43, demo-ui Playwright
+      e2e 3/3, clean `live-sdk.bundle.js` build. Branchless settle
+      HCU parity 5,004,848 == 5,004,848 (zero-bid/full-pay vs
+      varied-bid/shortfall). Worst case final + 3 auto-fills +
+      cleanStanding at N=8: 16,922,240 tx / 3,727,032 depth, under
+      20M / 5M caps. AjoShield 14,042 B, factory 15,939 B deployed.
+- [x] Deployed v2 on chain 97, block 149081032, total paid
+      0.007809637 tBNB (7,809,637 gas at 1 gwei):
+      AjoTestToken `0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B`,
+      tx `0x68dc62aae8776e50613718d7a0fbf388c1077816ac52e82a1c2825ba97bf680e`;
+      AjoShield `0x54866Afac9034Cf49a493f9a92C9818F34307De8`,
+      tx `0xb6d3b9563d55968c25c9d4130447272b827962516e58fbb67f05f83ba0203dfd`;
+      AjoShieldFactory `0x467453E2B7193A0eb0537477F1C7899C83E58c88`,
+      tx `0xc8b0e57bd12a03607c8806dbabf535a318fdc532be069796aae49428896f1a97`.
+- [x] Sourcify `exact_match` for all three (chain 97):
+      https://sourcify.dev/#/lookup/0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B
+      https://sourcify.dev/#/lookup/0x54866Afac9034Cf49a493f9a92C9818F34307De8
+      https://sourcify.dev/#/lookup/0x467453E2B7193A0eb0537477F1C7899C83E58c88
+- [x] Full live v2 round through the factory 17 Dec: session
+      `0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A` (factory
+      `circleCount = 1`), durations 86,400s, bonding 4/4, 4 sealed
+      bids, settle 7,588 ms, `roundSettled[0]=true`,
+      `currentRound=1`, public decrypt `potFull=true` (6,526 ms,
+      489-byte proof), then on-chain `verifyPotFull(0)` tx
+      `0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b`,
+      outcome `true`. Winner sealed. Cold encrypt 33,382 ms, warm
+      8,920 ms, session + bond 42,788 ms, submissions 31,427 ms.
+      Run command carried the new addresses explicitly:
+      `AJO_TOKEN_ADDRESS=0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B AJO_FACTORY_ADDRESS=0x467453E2B7193A0eb0537477F1C7899C83E58c88`.
+- [x] User-decrypt matrix rerun on v2: own claimable 0 (4,229 ms),
+      own bond 50 (3,026 ms); peer bond, own mid-cycle dividend,
+      raw slot-13 bid handle, peer claimable all ACL-denied.
+- [ ] Liveness live smoke on a short-duration demo circle: one member
+      misses the round deadline, settle auto-fills, potFull result
+      recorded; separate bonding-expiry circle reclaims bond + surplus.
+      (Not exercised by the 86,400s all-submitted live round.)
+- [ ] cleanStanding live smoke: complete a short v2 cycle, member
+      self-decrypts the one bit, grant to a test verifier address only
+      with the permanent-grant warning shown; record tx hashes. Never
+      grant to a real lender/verifier as a test. (Skipped in the live
+      round by design: session still Active.)
+- [ ] cUSDCMock test circle (canonical token mode): USDCMock mint ->
+      approve -> wrap -> cUSDCMock `confidentialTransferAndCall`
+      deposit -> bond -> sealed bids -> settle -> withdraw. Verify
+      silent-zero actual-amount semantics on both deposit and withdraw
+      against accounting. Only after these tx hashes exist may README
+      or demo copy claim cUSDCMock compatibility or show any badge.
+      Re-confirm canonical addresses at the 22 Dec workshop: registry
+      `0x84c5B9669b1BA109D31096c64AFEF1473Ac4Db43`, cUSDCMock
+      `0xbD875FBC6048461f703691793049Da082CeF9e78`, USDCMock
+      `0xf468c93b4f9c5fc72698d0674b7c5c61ced124dc`. Never use Sepolia
+      `0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639` (zero code on 97).
+- [ ] Goldsky pipeline (optional): deploy
+      `indexing/goldsky-pipeline.yaml` only with a dedicated unfunded
+      delegate key; confirm it indexes cUSDCMock decrypted transfers
+      for delegated wallets only and cannot read AjoShield internal
+      handles. Do not oversell as AjoShield analytics.
+- [x] README deployed tables + demo X-Ray panel updated with v2
+      addresses/tx hashes, v1 proof kept labelled v1. Freeze after
+      submission per standing rules.

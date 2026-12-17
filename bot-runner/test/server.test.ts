@@ -12,12 +12,14 @@ void describe("Judge API server",()=>{
   before(async()=>{
     server=createJudgeApiServer({tokenAddress:TOKEN,balanceReader:{getBalance:async()=>botGas},
       roundReader:async()=>0,
+      sessionDurations:{roundDuration:86400n,bondDuration:86400n},
+      deadlineReader:async()=>({bondDeadline:111n,roundDeadline:222n}),
       limiter:new SessionRateLimiter({windowMs:60000,maxPerIp:10,maxPerWallet:1,maxGlobal:10}),
       runner:{botAddresses:BOTS,
         async createJudgeSession({judgeAddress}){createCalls++;await new Promise(r=>setTimeout(r,500));
-          return{ajoAddress:AJO,judgeAddress,botAddresses:BOTS,contributionTarget:100n,bondTarget:50n,depositPerBot:450n};},
+          return{ajoAddress:AJO,judgeAddress,botAddresses:BOTS,contributionTarget:100n,bondTarget:50n,depositPerBot:450n,roundDuration:86400n,bondDuration:86400n,bondDeadline:111n,roundDeadline:100n};},
         async botSubmitRoundFromDeposit(){bidCalls++;await new Promise(r=>setTimeout(r,25));},
-        async settleRound(){settleCalls++;}}});
+        async settleRound(){settleCalls++;return{txHash:"0xsettle"};}}});
     await new Promise<void>(r=>server.listen(0,"127.0.0.1",r));
     base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
@@ -25,7 +27,9 @@ void describe("Judge API server",()=>{
   const post=(path:string,body?:unknown,headers:Record<string,string>={})=>fetch(base+path,{method:"POST",
     headers:{"Content-Type":"application/json",...headers},body:body?JSON.stringify(body):undefined});
   void it("health fails closed when bots low",async()=>{
-    assert.equal((await fetch(base+"/api/health")).status,200);
+    const h=await fetch(base+"/api/health"); assert.equal(h.status,200);
+    const hj=await h.json() as Record<string,unknown>;
+    assert.equal(hj.roundDuration,"86400"); assert.equal(hj.bondDuration,"86400");
     botGas=1n; assert.equal((await fetch(base+"/api/health")).status,503);
     botGas=50_000_000_000_000_000n;
   });
@@ -34,6 +38,7 @@ void describe("Judge API server",()=>{
     assert.equal(createCalls,1);
     assert.deepEqual([r1.status,r2.status].sort(),[200,201]);
     const bodies=await Promise.all([r1.json(),r2.json()]) as Record<string,unknown>[];
+    for(const b of bodies){assert.equal(b.roundDuration,"86400");assert.equal(b.bondDeadline,"111");assert.equal(b.roundDeadline,"100");}
     token=String(bodies.find(b=>b.sessionToken)?.sessionToken??"");
     assert.match(token,/^[0-9a-f]{64}$/);
     assert.equal((await post("/api/sessions",{judgeAddress:JUDGE})).status,429);
@@ -51,5 +56,6 @@ void describe("Judge API server",()=>{
     assert.equal(s.status,200);
     const sj=await s.json() as Record<string,unknown>;
     assert.equal(sj.roundSettled,true); assert.equal("winner" in sj,false); assert.equal(settleCalls,1);
+    assert.equal(sj.settleTxHash,"0xsettle"); assert.equal(sj.roundDeadline,"222"); // refreshed post-settle
   });
 });

@@ -4,7 +4,9 @@ import { Wallet } from "ethers";
 import {
   MockFheAdapter,
   ZamaFheSdkAdapter,
+  assertHexBytes,
   isAclDenial,
+  parseClearBool,
   parseClearUint64,
 } from "../src/fheAdapter.js";
 
@@ -80,6 +82,40 @@ void describe("fheAdapter", () => {
     );
     await assert.rejects(
       mock.decryptUserUint64({ signer: judge, contractAddress: CONTRACT, handle: peerEnc.handle }),
+      /NotEntitled/,
+    );
+  });
+
+  void it("parseClearBool is strict (Boolean('false') trap) and proof bytes validated", () => {
+    assert.equal(parseClearBool(true), true);
+    assert.equal(parseClearBool("false"), false);
+    assert.equal(parseClearBool(0n), false);
+    assert.equal(parseClearBool("1"), true);
+    assert.throws(() => parseClearBool("yes"), /not a bool/);
+    assert.throws(() => parseClearBool(undefined), /not a bool/);
+    assert.equal(assertHexBytes("0x1234", "proof"), "0x1234");
+    assert.throws(() => assertHexBytes("0x", "proof"), /non-empty/);
+    assert.throws(() => assertHexBytes("0x123", "proof"), /non-empty/);
+    assert.throws(() => assertHexBytes(undefined, "proof"), /non-empty/);
+  });
+
+  void it("mock public bool returns verifyPotFull proof material; mock user bool ACL", async () => {
+    const mock = new MockFheAdapter();
+    const judge = Wallet.createRandom();
+    const peer = Wallet.createRandom();
+    const handle = `0x${"ab".repeat(32)}` as const;
+    await assert.rejects(mock.decryptPublicBool(handle), /not registered/);
+    mock.setMockPublicBool(handle, true);
+    const pub = await mock.decryptPublicBool(handle);
+    assert.equal(pub.value, true);
+    // abi.encode(bool true) = 32-byte word ending in 01.
+    assert.equal(pub.abiEncodedClearValues, `0x${"00".repeat(31)}01`);
+    assert.match(pub.decryptionProof, /^0x[0-9a-f]{64}$/);
+    const own = await mock.encryptUint64({ contractAddress: CONTRACT, userAddress: judge.address, value: 1n });
+    const peers = await mock.encryptUint64({ contractAddress: CONTRACT, userAddress: peer.address, value: 1n });
+    assert.equal(await mock.decryptUserBool({ signer: judge, contractAddress: CONTRACT, handle: own.handle }), true);
+    await assert.rejects(
+      mock.decryptUserBool({ signer: judge, contractAddress: CONTRACT, handle: peers.handle }),
       /NotEntitled/,
     );
   });

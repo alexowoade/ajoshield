@@ -4,8 +4,11 @@ Static site, no build step: `index.html` + `styles.css` + `app.js`.
 Deployable as-is to Cloudflare Pages (root directory `demo-ui`).
 
 Built 16 Dec 2026, walletless revision same day. **Demo mode,
-honestly labelled on the page.** Nothing here is a live chain result
-yet.
+honestly labelled on the page.** Clicks here are not live chain
+results; the page displays recorded live v2 proof (factory session
+`0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A`, settled 17 Dec 2026,
+`verifyPotFull` tx `0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b`)
+in the X-Ray panel.
 
 ## Walletless guest flow
 
@@ -25,10 +28,11 @@ Wallet connection stays in the header as a non-blocking upgrade:
 real `window.ethereum` detection, account request, BSC testnet
 (chain 97) switch/add request, honest errors. Connecting, rejecting,
 or having no wallet never blocks or changes the guest demo. The
-**Live BSC Testnet** mode toggle is an honest stub: it explains live
-signing is not wired until BSC testnet deployment (target 21 Dec
-2026) and `@fhevm/sdk` adapter verification at the 22 Dec Zama
-workshop, and stays in demo mode.
+**Live BSC Testnet** mode toggle lazy-loads the live bundle and
+health-checks a hosted bot API (`?api=https://...`); without one it
+stays in demo mode. Contracts and SDK are live on chain 97; browser
+load test and bot API hosting are still pending, so Live Mode from
+this page is not yet claimed proven.
 
 ## Privacy rule the demo must never break
 
@@ -43,9 +47,10 @@ see only PAID and never learn who contributed short.
 
 The UI talks only to a thin `AjoClient` interface (`createCircle`,
 `faucetBond`, `submitEntry`, `settleRound`, `decryptOwn`).
-`DemoAjoClient` is active today; `LiveBscAjoClient` is a throwing
-stub that drops into the same UI after 21/22 Dec. Swap transport
-later, not UI.
+`DemoAjoClient` is the walletless default; `LiveBscAjoClient`
+(`live-client.src.ts`, built by `npm run build:live`) implements the
+same interface against the bot API, pending browser load test and
+hosting.
 
 ## What is real vs stubbed
 
@@ -53,12 +58,12 @@ Real: wallet detection/connection and chain-97 switch as above; the
 session state machine; Peek at Peers ACL-denied panel; potFull
 public-proof panel; ACL map; honest threat model; proof links.
 
-Stubbed (sample data, labelled demo in the UI): all circle actions,
-sample handles (deterministic hashes, NOT ciphertexts), sample bot
-bids (values never shown), sample payout math mirroring the contract
-(pot 400, remainder to winner), simulated KMS signature check for
-the public potFull proof, judge-side signing, user-decryption, and
-on-chain potFull verification.
+Stubbed in demo mode (sample data, labelled demo in the UI): all
+circle actions, sample handles (deterministic hashes, NOT
+ciphertexts), sample bot bids (values never shown), sample payout
+math mirroring the contract (pot 400, remainder to winner). Live
+proof behind the X-Ray panel is real recorded chain-97 data, not
+sample data.
 
 ## Run locally
 

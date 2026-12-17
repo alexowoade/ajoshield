@@ -28,6 +28,9 @@ const ID = {
   decryptOwnBtn: "action-decrypt-own",
   ownOutcomePanel: "own-outcome-panel",
   resetDemoBtn: "action-reset-demo",
+  xrayPanel: "xray-panel",
+  xrayPublic: "xray-public",
+  xrayMember: "xray-member",
 } as const;
 
 interface ErrorTracker {
@@ -248,6 +251,40 @@ test.describe("AjoShield walletless demo mode", () => {
       await assertNoLayoutOrBadgeOverflow(page);
     }
 
+    expect(errors.consoleErrors).toEqual([]);
+    expect(errors.pageErrors).toEqual([]);
+  });
+
+  test("X-Ray vs Member View shows live v2 proof, labels pending smokes, no Sepolia address", async ({
+    page,
+  }) => {
+    const errors = await prepareWalletlessPage(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await page.waitForLoadState("networkidle");
+
+    const xray = page.getByTestId(ID.xrayPanel);
+    await expect(xray).toBeVisible();
+    await expect(page.getByTestId(ID.xrayPublic)).toContainText(
+      "0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A",
+    );
+    await expect(page.getByTestId(ID.xrayPublic)).toContainText(/potFull = true/i);
+    await expect(page.getByTestId(ID.xrayPublic)).toContainText(/ACL DENIED/i);
+    await expect(page.getByTestId(ID.xrayPublic)).toContainText(
+      "0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b",
+    );
+    await expect(page.getByTestId(ID.xrayMember)).toContainText(/claimable/i);
+    await expect(page.getByTestId(ID.xrayMember)).toContainText(/bond/i);
+    await expect(page.getByTestId(ID.xrayMember)).toContainText(
+      /cleanStanding.*pending/i,
+    );
+    // Sepolia cUSDCMock must never appear as a usable address.
+    const bodyText = await page.locator("body").innerText();
+    expect(bodyText).not.toContain("0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639");
+    // Walletless default untouched: demo badge + step 1 clickable.
+    await expect(page.getByTestId(ID.demoBadge)).toBeVisible();
+    await expect(page.getByTestId(ID.createCircleBtn)).toBeEnabled();
+    await assertNoLayoutOrBadgeOverflow(page);
     expect(errors.consoleErrors).toEqual([]);
     expect(errors.pageErrors).toEqual([]);
   });

@@ -29,22 +29,39 @@ import {IERC7984Receiver} from "./AjoTestToken.sol";
 /// member at cycle end; withdrawal timing partially leaks; the bond caps
 /// default, it does not eliminate it.
 ///
-/// @dev First slice: encrypted accounting ledger. Real ERC-7984 token
-/// movement is isolated behind IConfidentialToken; when `token` is unset
-/// the contract runs ledger-only (local tests). Deposits via
-/// confidentialTransferFrom + actual-transferred-amount accounting are the
-/// next slice, after canonical BSC testnet wrapper addresses are
-/// confirmed at the 22 Dec Zama workshop. Nothing here is deployed.
+/// @dev v2 (17 Dec 2026): liveness deadlines + auto-fill, on-chain
+/// potFull verification via FHE.checkSignatures, cleanStanding
+/// attestation. Token movement is isolated behind IConfidentialToken;
+/// when `token` is unset the contract runs ledger-only (local tests).
+/// The token seam is generic ERC-7984: deposits credit the ACTUAL
+/// transferred amount and withdrawals debit the ACTUAL amount the token
+/// returns, so silent-zero tokens cannot desync the ledger. Canonical
+/// BSC testnet cUSDCMock is 0xbD875FBC6048461f703691793049Da082CeF9e78
+/// (read-only verified 17 Dec); the lookalike
+/// 0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639 is Sepolia, has zero code
+/// on BSC testnet (chain 97), and must NEVER be used. Live cUSDCMock
+/// compatibility is NOT claimed until a real chain-97 circle runs
+/// against it; mock-token tests only prove the seam is token-agnostic.
 contract AjoShield is ZamaBscConfig, IERC7984Receiver {
     enum Phase {
         Setup, // circle not created yet
         Bonding, // members post encrypted bonds
         Active, // rounds running
-        Complete // all rounds settled, dividends unlocked
+        Complete, // all rounds settled, dividends unlocked
+        Aborted // bonding deadline passed incomplete; reclaim open
     }
 
     uint8 public constant MIN_MEMBERS = 4;
     uint8 public constant MAX_MEMBERS = 8;
+    /// @notice Max deadline auto-fills settleRound performs inline.
+    /// Measured (test-forge, fhevm-forge metering, 20M HCU/tx cap):
+    /// final-round N=8 settle + cleanStanding = 12.84M HCU, each
+    /// auto-fill adds ~1.36M, so 7 inline fills in a final round
+    /// exceeds the cap (HCUTransactionLimitExceeded, reproduced in
+    /// tests). Capping inline fills at 3 keeps every settle tx at
+    /// ~16.9M worst case; beyond that, callers pre-fill with the
+    /// permissionless autoFill(member) and then settle.
+    uint256 public constant MAX_SETTLE_AUTO_FILLS = 3;
 
     Phase public phase;
     address[] public members;
@@ -74,6 +91,19 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
     mapping(uint256 => ebool) public potFullProof;
     mapping(uint256 => bool) public roundSettled;
 
+    // ---- v2 state, APPEND-ONLY below this line. ----
+    // Storage layout above is frozen: _roundBid sits at slot 13 and the
+    // ACL-denial proof (tests + live demo) reads that raw slot. New
+    // state must only ever be appended after roundSettled.
+    uint64 public roundDuration; // seconds per round, set at createCircle
+    uint64 public bondDuration; // seconds to finish bonding
+    uint256 public bondDeadline; // createCircle time + bondDuration
+    uint256 public roundDeadline; // round-open time + roundDuration
+    mapping(address => euint64) private _initialBond; // bond as posted, for cleanStanding
+    mapping(address => ebool) private _cleanStanding; // computed at final settle
+    mapping(uint256 => bool) public potFullVerified; // checkSignatures passed on-chain
+    mapping(uint256 => bool) public potFullOutcome; // verified cleartext; valid iff potFullVerified
+
     event CircleCreated(uint256 memberCount, uint64 contributionTarget, uint64 bondTarget);
     event BondPosted(address indexed member);
     event RoundOpened(uint256 indexed round);
@@ -82,6 +112,11 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
     event CycleComplete();
     event Withdrawn(address indexed member);
     event BondReclaimed(address indexed member);
+    event BondingExpired(uint256 bondsPosted);
+    event MemberAutoFilled(address indexed member, uint256 indexed round);
+    event RoundAutoFilled(uint256 indexed round, uint256 count);
+    event PotFullVerified(uint256 indexed round, bool potFull);
+    event StandingProofGranted(address indexed member, address indexed verifier);
 
     error WrongPhase();
     error BadMemberCount();
@@ -92,6 +127,11 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
     error AlreadySubmitted();
     error RoundNotReady();
     error ZeroTarget();
+    error ZeroDuration();
+    error DeadlineNotReached();
+    error BondingDeadlinePassed();
+    error RoundNotSettled();
+    error TooManyAutoFills(uint256 missing);
 
     modifier onlyMember() {
         if (memberIndexPlusOne[msg.sender] == 0) revert NotMember();
@@ -100,15 +140,28 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
 
     /// @notice Create the circle once. 4-8 members, fixed contribution.
     /// @param token_ ERC-7984 token for withdrawals, or zero for ledger-only.
+    /// @param roundDuration_ Seconds each round stays open before
+    /// non-submitters are auto-filled (demo: ~120, production: days).
+    /// @param bondDuration_ Seconds members have to post bonds before
+    /// anyone may expireBonding() and unlock reclaim.
+    /// @dev v2 ABI change: the two duration params are new, so every
+    /// caller (bot-runner, demo-ui, factory) must pass them. Zero is
+    /// REJECTED (ZeroDuration), never treated as "no deadline": the
+    /// liveness guarantee must not be silently switch-off-able, and a
+    /// zero would make every round instantly auto-fillable. Callers
+    /// that want a relaxed circle pass a large duration explicitly.
     function createCircle(
         address[] calldata members_,
         uint64 contributionTarget_,
         uint64 bondTarget_,
-        address token_
+        address token_,
+        uint64 roundDuration_,
+        uint64 bondDuration_
     ) external {
         if (phase != Phase.Setup) revert WrongPhase();
         if (members_.length < MIN_MEMBERS || members_.length > MAX_MEMBERS) revert BadMemberCount();
         if (contributionTarget_ == 0 || bondTarget_ == 0) revert ZeroTarget();
+        if (roundDuration_ == 0 || bondDuration_ == 0) revert ZeroDuration();
         for (uint256 i = 0; i < members_.length; i++) {
             if (members_[i] == address(0)) revert ZeroAddress();
             if (memberIndexPlusOne[members_[i]] != 0) revert DuplicateMember();
@@ -120,24 +173,52 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
         contributionTarget = contributionTarget_;
         bondTarget = bondTarget_;
         token = IConfidentialToken(token_);
+        roundDuration = roundDuration_;
+        bondDuration = bondDuration_;
+        bondDeadline = block.timestamp + bondDuration_;
         phase = Phase.Bonding;
         emit CircleCreated(members_.length, contributionTarget_, bondTarget_);
+    }
+
+    /// @dev Shared tail of both postBond paths: once the last bond lands
+    /// the circle goes Active and round 0's deadline starts ticking.
+    function _afterBondPosted() internal {
+        bondsPosted++;
+        emit BondPosted(msg.sender);
+        if (bondsPosted == members.length) {
+            phase = Phase.Active;
+            roundDeadline = block.timestamp + roundDuration;
+            emit RoundOpened(0);
+        }
+    }
+
+    /// @notice Bonding liveness escape hatch. If the bond deadline
+    /// passes with bonds still missing, ANYONE may abort the circle:
+    /// phase -> Aborted and every bonded/deposited member can
+    /// reclaimBond() their bond + surplus deposit, then withdraw().
+    /// No member funds stay trapped behind a member who never bonds.
+    function expireBonding() external {
+        if (phase != Phase.Bonding) revert WrongPhase();
+        if (block.timestamp < bondDeadline) revert DeadlineNotReached();
+        // bondsPosted == members.length would already be Active, so
+        // reaching here in Bonding implies bonding is incomplete.
+        phase = Phase.Aborted;
+        emit BondingExpired(bondsPosted);
     }
 
     /// @notice Post your encrypted bond. Amount is never revealed; a bond
     /// below target simply auto-covers less. Posting is public, amount is not.
     function postBond(externalEuint64 encryptedBond, bytes calldata inputProof) external onlyMember {
         if (phase != Phase.Bonding) revert WrongPhase();
+        if (block.timestamp >= bondDeadline) revert BondingDeadlinePassed();
         if (FHE.isInitialized(_bond[msg.sender])) revert AlreadyBonded();
         _bond[msg.sender] = FHE.fromExternal(encryptedBond, inputProof);
         FHE.allowThis(_bond[msg.sender]);
         FHE.allow(_bond[msg.sender], msg.sender); // own bond: self-decryptable
-        bondsPosted++;
-        emit BondPosted(msg.sender);
-        if (bondsPosted == members.length) {
-            phase = Phase.Active;
-            emit RoundOpened(0);
-        }
+        _initialBond[msg.sender] = _bond[msg.sender]; // snapshot for cleanStanding
+        FHE.allowThis(_initialBond[msg.sender]);
+        FHE.allow(_initialBond[msg.sender], msg.sender);
+        _afterBondPosted();
     }
 
     /// @notice Submit this round's encrypted contribution AND sealed
@@ -206,6 +287,7 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
     /// @notice Post bond from deposit balance (real token path).
     function postBondFromDeposit() external onlyMember {
         if (phase != Phase.Bonding) revert WrongPhase();
+        if (block.timestamp >= bondDeadline) revert BondingDeadlinePassed();
         if (FHE.isInitialized(_bond[msg.sender])) revert AlreadyBonded();
         euint64 dep = FHE.isInitialized(_deposit[msg.sender]) ? _deposit[msg.sender] : FHE.asEuint64(0);
         _bond[msg.sender] = FHE.min(dep, FHE.asEuint64(bondTarget));
@@ -214,12 +296,10 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
         FHE.allow(_bond[msg.sender], msg.sender);
         FHE.allowThis(_deposit[msg.sender]);
         FHE.allow(_deposit[msg.sender], msg.sender);
-        bondsPosted++;
-        emit BondPosted(msg.sender);
-        if (bondsPosted == members.length) {
-            phase = Phase.Active;
-            emit RoundOpened(0);
-        }
+        _initialBond[msg.sender] = _bond[msg.sender]; // snapshot for cleanStanding
+        FHE.allowThis(_initialBond[msg.sender]);
+        FHE.allow(_initialBond[msg.sender], msg.sender);
+        _afterBondPosted();
     }
 
     /// @notice Submit with contribution drawn from deposit balance.
@@ -228,21 +308,73 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
     function submitFromDeposit(externalEuint64 encryptedBid, bytes calldata bidProof) external onlyMember {
         if (phase != Phase.Active) revert WrongPhase();
         if (submittedThisRound[msg.sender]) revert AlreadySubmitted();
-        euint64 dep = FHE.isInitialized(_deposit[msg.sender]) ? _deposit[msg.sender] : FHE.asEuint64(0);
-        euint64 paid = FHE.min(dep, FHE.asEuint64(contributionTarget));
-        _deposit[msg.sender] = FHE.sub(dep, paid);
-        FHE.allowThis(_deposit[msg.sender]);
-        FHE.allow(_deposit[msg.sender], msg.sender);
-        _recordSubmission(msg.sender, paid, FHE.fromExternal(encryptedBid, bidProof));
+        _recordSubmission(msg.sender, _paidFromDeposit(msg.sender), FHE.fromExternal(encryptedBid, bidProof));
     }
 
-    /// @notice Settle the round once everyone submitted. Anyone may call.
-    /// Winner selection, payout and dividend all stay encrypted; the only
-    /// public outputs are roundSettled and the potFull proof handle.
+    /// @dev Draw up to the contribution target from a member's deposit
+    /// balance, debiting the deposit. Shared by submitFromDeposit and
+    /// deadline auto-fill so both use identical accounting.
+    function _paidFromDeposit(address member) internal returns (euint64 paid) {
+        euint64 dep = FHE.isInitialized(_deposit[member]) ? _deposit[member] : FHE.asEuint64(0);
+        paid = FHE.min(dep, FHE.asEuint64(contributionTarget));
+        _deposit[member] = FHE.sub(dep, paid);
+        FHE.allowThis(_deposit[member]);
+        FHE.allow(_deposit[member], member);
+    }
+
+    /// @dev Deadline auto-submit for a member who never submitted:
+    /// contribution drawn from deposit first, exact shortfall silently
+    /// auto-covered from bond inside _recordSubmission, bid = 0 (they
+    /// cannot win a round they slept through). Same accounting path as
+    /// a real submission; no new ledger logic.
+    function _autoFill(address member) internal {
+        _recordSubmission(member, _paidFromDeposit(member), FHE.asEuint64(0));
+        emit MemberAutoFilled(member, currentRound);
+    }
+
+    /// @notice Permissionless single-member auto-fill after the round
+    /// deadline. settleRound() also auto-fills everyone missing, but
+    /// each fill adds FHE ops to that one transaction; splitting fills
+    /// into separate autoFill() calls keeps settleRound's HCU bounded
+    /// at large N (measured in test-forge). Anyone may call; the
+    /// filled member's identity is already public via
+    /// submittedThisRound, so this leaks nothing new.
+    function autoFill(address member) external {
+        if (phase != Phase.Active) revert WrongPhase();
+        if (memberIndexPlusOne[member] == 0) revert NotMember();
+        if (submittedThisRound[member]) revert AlreadySubmitted();
+        if (block.timestamp < roundDeadline) revert DeadlineNotReached();
+        _autoFill(member);
+    }
+
+    /// @notice Settle the round. Anyone may call. Before the round
+    /// deadline every member must have submitted (early settle with
+    /// submissions missing reverts RoundNotReady); at/after the
+    /// deadline, non-submitters are auto-filled (deposit first, bond
+    /// auto-cover, bid 0) so one silent member can never freeze the
+    /// circle. Winner selection, payout and dividend all stay
+    /// encrypted; the only public outputs are roundSettled and the
+    /// potFull proof handle. A late real submission racing the
+    /// deadline is fine: whichever transaction lands first wins, the
+    /// other reverts AlreadySubmitted / settles normally.
     function settleRound() external {
         if (phase != Phase.Active) revert WrongPhase();
-        if (submissionsThisRound != members.length) revert RoundNotReady();
         uint256 n = members.length;
+        if (submissionsThisRound != n) {
+            if (block.timestamp < roundDeadline) revert RoundNotReady();
+            uint256 missing = n - submissionsThisRound;
+            // HCU guard (see MAX_SETTLE_AUTO_FILLS): pre-fill the
+            // excess with autoFill(member), then settle.
+            if (missing > MAX_SETTLE_AUTO_FILLS) revert TooManyAutoFills(missing);
+            uint256 filled = 0;
+            for (uint256 i = 0; i < n; i++) {
+                if (!submittedThisRound[members[i]]) {
+                    _autoFill(members[i]);
+                    filled++;
+                }
+            }
+            emit RoundAutoFilled(currentRound, filled);
+        }
 
         // Pot and highest sealed bid (ties: earliest member wins).
         euint64 pot = FHE.asEuint64(0);
@@ -295,6 +427,20 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
             _hasWon[m] = FHE.or(_hasWon[m], isWinner);
             FHE.allowThis(_hasWon[m]);
 
+            if (finalRound) {
+                // cleanStanding, computed BEFORE reclaimBond zeroes the
+                // bond: bond untouched by auto-cover AND initial bond
+                // met the target. Equality alone would let a tiny bond
+                // pass; the ge() term closes that. One encrypted bit:
+                // zero-default history, nothing about bids or amounts.
+                _cleanStanding[m] = FHE.and(
+                    FHE.eq(_bond[m], _initialBond[m]),
+                    FHE.ge(_initialBond[m], FHE.asEuint64(bondTarget))
+                );
+                FHE.allowThis(_cleanStanding[m]);
+                FHE.allow(_cleanStanding[m], m); // member may self-decrypt
+            }
+
             submittedThisRound[m] = false;
         }
 
@@ -310,8 +456,53 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
             phase = Phase.Complete;
             emit CycleComplete();
         } else {
+            roundDeadline = block.timestamp + roundDuration;
             emit RoundOpened(currentRound);
         }
+    }
+
+    /// @notice Verify a settled round's potFull cleartext ON-CHAIN.
+    /// Anyone may publicly decrypt potFullProof[round] off-chain; this
+    /// checks the KMS signatures over that cleartext via
+    /// FHE.checkSignatures and records the outcome, so "the pot was
+    /// full" becomes a contract-verified fact, not a UI claim.
+    /// @param round Settled round index.
+    /// @param abiEncodedClearValues ABI-encoded cleartext (bool) from
+    /// the public-decryption result, exactly as the KMS signed it.
+    /// @param decryptionProof KMS decryption proof / signatures.
+    /// @dev Idempotent: once verified, later calls return silently
+    /// without re-verifying or re-emitting (first caller pays gas;
+    /// the recorded outcome can never change). Tampered cleartext or
+    /// a proof for a different round/handle reverts
+    /// InvalidKMSSignatures inside checkSignatures. Unsettled rounds
+    /// revert RoundNotSettled before any signature check.
+    function verifyPotFull(uint256 round, bytes calldata abiEncodedClearValues, bytes calldata decryptionProof)
+        external
+    {
+        if (!roundSettled[round]) revert RoundNotSettled();
+        if (potFullVerified[round]) return; // idempotent, outcome locked
+        bytes32[] memory handles = new bytes32[](1);
+        handles[0] = ebool.unwrap(potFullProof[round]);
+        FHE.checkSignatures(handles, abiEncodedClearValues, decryptionProof);
+        bool outcome = abi.decode(abiEncodedClearValues, (bool));
+        potFullVerified[round] = true;
+        potFullOutcome[round] = outcome;
+        emit PotFullVerified(round, outcome);
+    }
+
+    /// @notice Grant a verifier (lender, next circle) decrypt access to
+    /// your cleanStanding bit: prove zero-default ajo history without
+    /// revealing bids, shortfalls, payout round or dividend.
+    /// @dev WARNING, permanent: FHE.allow in this ACL model is
+    /// IRREVOCABLE. Granting is forever for that one boolean; there is
+    /// no expiry and no un-grant. It reveals exactly one bit (clean or
+    /// not) and nothing else. UI/docs must say so before a member
+    /// signs this. Only after cycle Complete; verifier must be nonzero.
+    function grantStandingProof(address verifier) external onlyMember {
+        if (phase != Phase.Complete) revert WrongPhase();
+        if (verifier == address(0)) revert ZeroAddress();
+        FHE.allow(_cleanStanding[msg.sender], verifier);
+        emit StandingProofGranted(msg.sender, verifier);
     }
 
     /// @notice Withdraw an encrypted amount from claimable (+ unlocked
@@ -332,15 +523,17 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
         emit Withdrawn(msg.sender);
     }
 
-    /// @notice After the cycle, move remaining bond AND any surplus
-    /// deposit back to claimable. Surplus = deposits above
-    /// bondTarget + n * contributionTarget (or leftovers from
-    /// auto-cover); without this sweep they would stay locked in
-    /// _deposit forever. Both source balances are zeroed in the same
-    /// transaction, so a second reclaim moves zero and nothing can be
-    /// double-spent. Withdraw the swept amount via withdraw() after.
+    /// @notice After the cycle (Complete) or a bonding abort
+    /// (Aborted), move remaining bond AND any surplus deposit back to
+    /// claimable. Surplus = deposits above bondTarget + n *
+    /// contributionTarget (or leftovers from auto-cover, or everything
+    /// deposited into an aborted circle); without this sweep they
+    /// would stay locked in _deposit forever. Both source balances
+    /// are zeroed in the same transaction, so a second reclaim moves
+    /// zero and nothing can be double-spent. Withdraw the swept
+    /// amount via withdraw() after. Never touches _cleanStanding.
     function reclaimBond() external onlyMember {
-        if (phase != Phase.Complete) revert WrongPhase();
+        if (phase != Phase.Complete && phase != Phase.Aborted) revert WrongPhase();
         euint64 claim = FHE.isInitialized(_claimable[msg.sender])
             ? _claimable[msg.sender]
             : FHE.asEuint64(0);
@@ -398,6 +591,18 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
 
     function depositOf(address m) external view returns (euint64) {
         return _deposit[m];
+    }
+
+    function initialBondOf(address m) external view returns (euint64) {
+        return _initialBond[m];
+    }
+
+    /// @notice Encrypted cleanStanding bit; meaningful only after
+    /// Complete (uninitialized handle before final settle). Member is
+    /// ACL-allowed at compute time; verifiers only via
+    /// grantStandingProof (permanent, see warning there).
+    function cleanStandingOf(address m) external view returns (ebool) {
+        return _cleanStanding[m];
     }
 
     function memberCount() external view returns (uint256) {

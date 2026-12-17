@@ -18,7 +18,7 @@
  * the real InputVerifier on BSC testnet would reject them. Never use
  * it against a live chain.
  */
-import { getAddress, isAddress, keccak256, toUtf8Bytes, type Signer } from "ethers";
+import { AbiCoder, getAddress, isAddress, keccak256, toUtf8Bytes, type Signer } from "ethers";
 import { createBscProvider } from "./rpc.js";
 import { ZamaSDK, createConfig, memoryStorage } from "@zama-fhe/sdk";
 import { bscTestnet, type FheChain } from "@zama-fhe/sdk/chains";
@@ -63,6 +63,19 @@ export interface FheEncryptAdapter {
     userAddress: string;
     values: readonly bigint[];
   }): Promise<EncryptedUint64Batch>;
+  /**
+   * Public decryption (potFullProof). MUST return the full proof
+   * material (abiEncodedClearValues + decryptionProof), not just the
+   * boolean: v2 verifyPotFull(round, abiEncodedClearValues,
+   * decryptionProof) re-verifies it on-chain via FHE.checkSignatures.
+   */
+  decryptPublicBool(handle: HexBytes): Promise<PublicBoolResult>;
+  /** EIP-712 user decryption of one ebool handle (cleanStandingOf). */
+  decryptUserBool(params: {
+    signer: Signer;
+    contractAddress: string;
+    handle: HexBytes;
+  }): Promise<boolean>;
 }
 
 const UINT64_MAX = (1n << 64n) - 1n;
@@ -89,8 +102,40 @@ export interface BscTestnetFheConfig {
 
 export interface PublicBoolResult {
   value: boolean;
+  /** KMS decryption proof bytes for FHE.checkSignatures / verifyPotFull. */
   decryptionProof: HexBytes;
+  /** ABI-encoded clear values exactly as the relayer returned them. */
   abiEncodedClearValues: HexBytes;
+}
+
+/** Non-empty even-length hex bytes; a proof field must never be "0x". */
+export function assertHexBytes(raw: unknown, label: string): HexBytes {
+  if (typeof raw !== "string" || !/^0x(?:[0-9a-fA-F]{2})+$/.test(raw)) {
+    throw new Error(`${label} must be non-empty even-length hex bytes, got ${String(raw)}`);
+  }
+  return raw as HexBytes;
+}
+
+/**
+ * Strict clear-bool parse. Boolean("false") is true in JS, so a
+ * stringly-typed relayer value must never go through Boolean().
+ */
+export function parseClearBool(raw: unknown): boolean {
+  if (typeof raw === "boolean") return raw;
+  if (raw === 1n || raw === 1 || raw === "1" || raw === "true") return true;
+  if (raw === 0n || raw === 0 || raw === "0" || raw === "false") return false;
+  throw new Error(`clear value is not a bool: ${String(raw)}`);
+}
+
+/** Case-insensitive handle lookup in an SDK clear-values map. */
+export function clearValueFor(
+  values: Record<string, unknown>,
+  handle: string,
+): unknown {
+  if (values[handle] !== undefined) return values[handle];
+  const lower = handle.toLowerCase();
+  for (const k of Object.keys(values)) if (k.toLowerCase() === lower) return values[k];
+  return undefined;
 }
 
 export function assertHandle(handle: string, label = "handle"): HexBytes {
@@ -214,25 +259,13 @@ export class ZamaFheSdkAdapter implements FheEncryptAdapter {
     };
   }
 
-  /**
-   * EIP-712 user decryption of one euint64 handle (e.g. claimableOf).
-   * The signer signs the decryption permit; ACL on chain decides
-   * entitlement, so a peer's handle must reject. Operator proof only:
-   * never call from the shared judge API server.
-   */
-  async decryptUserUint64(params: {
-    signer: Signer;
-    contractAddress: string;
-    handle: HexBytes;
-  }): Promise<bigint> {
-    const contractAddress = assertAddress(params.contractAddress, "contractAddress") as HexBytes;
-    const handle = assertHandle(params.handle);
-    const signerAddress = getAddress(await params.signer.getAddress());
+  private async signerSdk(signer: Signer): Promise<{ sdk: ZamaSDK; signerAddress: string }> {
+    const signerAddress = getAddress(await signer.getAddress());
     let pending = this.signerSdks.get(signerAddress.toLowerCase());
     if (!pending) {
       pending = (async () => {
         const chain = this.chain();
-        const ethersSigner = new EthersSigner({ signer: params.signer });
+        const ethersSigner = new EthersSigner({ signer });
         const account = await ethersSigner.refreshWalletAccount();
         if (!account || getAddress(account.address) !== signerAddress) {
           throw new Error("EthersSigner wallet account not ready for user decryption");
@@ -251,26 +284,67 @@ export class ZamaFheSdkAdapter implements FheEncryptAdapter {
       this.signerSdks.set(signerAddress.toLowerCase(), pending);
       pending.catch(() => this.signerSdks.delete(signerAddress.toLowerCase()));
     }
-    const sdk = await pending;
+    return { sdk: await pending, signerAddress };
+  }
+
+  private async decryptUserRaw(params: {
+    signer: Signer;
+    contractAddress: string;
+    handle: HexBytes;
+  }): Promise<unknown> {
+    const contractAddress = assertAddress(params.contractAddress, "contractAddress") as HexBytes;
+    const handle = assertHandle(params.handle);
+    const { sdk } = await this.signerSdk(params.signer);
     const values = await sdk.decryption.decryptValues([
       { encryptedValue: handle, contractAddress },
     ]);
-    const raw = values[handle] ?? values[handle.toLowerCase() as HexBytes];
+    const raw = clearValueFor(values as Record<string, unknown>, handle);
     if (raw === undefined) throw new Error("user decryption returned no clear value");
-    return parseClearUint64(raw);
+    return raw;
   }
 
-  /** Public decryption for potFullProof(round). No signer needed. */
+  /**
+   * EIP-712 user decryption of one euint64 handle (e.g. claimableOf).
+   * The signer signs the decryption permit; ACL on chain decides
+   * entitlement, so a peer's handle must reject. Operator proof only:
+   * never call from the shared judge API server.
+   */
+  async decryptUserUint64(params: {
+    signer: Signer;
+    contractAddress: string;
+    handle: HexBytes;
+  }): Promise<bigint> {
+    return parseClearUint64(await this.decryptUserRaw(params));
+  }
+
+  /** EIP-712 user decryption of one ebool handle (cleanStandingOf). */
+  async decryptUserBool(params: {
+    signer: Signer;
+    contractAddress: string;
+    handle: HexBytes;
+  }): Promise<boolean> {
+    return parseClearBool(await this.decryptUserRaw(params));
+  }
+
+  /**
+   * Public decryption for potFullProof(round). No signer needed.
+   * Returns value AND proof material so the caller can anchor it
+   * on-chain with v2 verifyPotFull; proof fields are validated
+   * non-empty here so a malformed relayer reply fails before any tx.
+   */
   async decryptPublicBool(handle: HexBytes): Promise<PublicBoolResult> {
     assertHandle(handle);
     await this.init();
     const res = await this.sdk!.decryption.decryptPublicValues([handle]);
-    const raw = res.clearValues[handle];
+    const raw = clearValueFor(res.clearValues as Record<string, unknown>, handle);
     if (raw === undefined) throw new Error("public decryption returned no clear value");
     return {
-      value: Boolean(raw),
-      decryptionProof: res.decryptionProof as HexBytes,
-      abiEncodedClearValues: res.abiEncodedClearValues as HexBytes,
+      value: parseClearBool(raw),
+      decryptionProof: assertHexBytes(res.decryptionProof, "decryptionProof"),
+      abiEncodedClearValues: assertHexBytes(
+        res.abiEncodedClearValues,
+        "abiEncodedClearValues",
+      ),
     };
   }
 }
@@ -285,6 +359,12 @@ export class MockFheAdapter implements FheEncryptAdapter {
   public encryptCalls: { contractAddress: string; userAddress: string; values: bigint[] }[] = [];
   /** Test-only handle registry so mock user decryption can enforce ACL. */
   private mockHandles = new Map<string, { contractAddress: string; userAddress: string; value: bigint }>();
+  /** Test-only publicly-decryptable bool handles (potFullProof). */
+  private mockPublicBools = new Map<string, boolean>();
+  /** Register a mock potFullProof handle with a known clear value. */
+  setMockPublicBool(handle: HexBytes, value: boolean): void {
+    this.mockPublicBools.set(assertHandle(handle).toLowerCase(), value);
+  }
 
   async init(): Promise<void> {
     this.initCalls++;
@@ -346,5 +426,42 @@ export class MockFheAdapter implements FheEncryptAdapter {
       throw new Error("NotEntitledError: signer lacks ACL permission for this handle");
     }
     return entry.value;
+  }
+
+  /** Test-only: own 0/1 handle decrypts as bool, peer ACL-denied. */
+  async decryptUserBool(params: {
+    signer: Signer;
+    contractAddress: string;
+    handle: HexBytes;
+  }): Promise<boolean> {
+    const value = await this.decryptUserUint64(params);
+    if (value !== 0n && value !== 1n) {
+      throw new Error(`mock bool handle holds non-bool value ${value}`);
+    }
+    return value === 1n;
+  }
+
+  /**
+   * Test-only public decrypt: returns ABI-encoded clear bool plus a
+   * deterministic stand-in proof (NOT a KMS signature; a real
+   * verifyPotFull would reject it). Shape matches the real adapter so
+   * call-encoding for verifyPotFull can be unit-tested offline.
+   */
+  async decryptPublicBool(handle: HexBytes): Promise<PublicBoolResult> {
+    assertHandle(handle);
+    const value = this.mockPublicBools.get(handle.toLowerCase());
+    if (value === undefined) {
+      throw new Error("mock public bool not registered; call setMockPublicBool first");
+    }
+    return {
+      value,
+      abiEncodedClearValues: AbiCoder.defaultAbiCoder().encode(
+        ["bool"],
+        [value],
+      ) as HexBytes,
+      decryptionProof: keccak256(
+        toUtf8Bytes(`mock-decryption-proof:${handle.toLowerCase()}:${value}`),
+      ) as HexBytes,
+    };
   }
 }

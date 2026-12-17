@@ -11,10 +11,10 @@ import { Contract } from "ethers";
 import { BotTxQueue } from "./botQueue.js";
 import { ZamaFheSdkAdapter, type HexBytes } from "./fheAdapter.js";
 import { loadBotKeystores } from "./keystore.js";
-import { AjoBotRunner, BSC_TESTNET_CHAIN_ID, ethersConnector, loadArtifacts } from "./runner.js";
+import { AjoBotRunner, BSC_TESTNET_CHAIN_ID, durationsFromEnv, factoryAddressFromEnv, ethersConnector, loadArtifacts } from "./runner.js";
 import { createBscProvider, pickRpcUrl, resolveRpcUrls } from "./rpc.js";
 
-const TOKEN = process.env.AJO_TOKEN_ADDRESS ?? "0xEd2E15B9455552C912C2622269d8cBB8004D94b1";
+const TOKEN = process.env.AJO_TOKEN_ADDRESS ?? "0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B";
 const DEPLOYER = "0xf7cceC9Aa2B823398Bd650c7817Fd775B4168844";
 
 async function main(): Promise<void> {
@@ -45,7 +45,7 @@ async function main(): Promise<void> {
   });
   const runner = new AjoBotRunner({
     bots: [BotTxQueue.fromLoadedBot(loaded[0]), BotTxQueue.fromLoadedBot(loaded[1]), BotTxQueue.fromLoadedBot(loaded[2])],
-    tokenAddress: TOKEN, fhe, connector: ethersConnector(artifacts),
+    tokenAddress: TOKEN, fhe, connector: ethersConnector(artifacts), ajoAbi: artifacts.ajoAbi, ...durationsFromEnv(), factoryAddress: factoryAddressFromEnv(), factoryAbi: artifacts.factoryAbi,
   });
   const session = await runner.createJudgeSession({ judgeAddress });
   console.log("[live session, bots bonded, judge bond pending]", session);

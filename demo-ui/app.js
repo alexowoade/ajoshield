@@ -3,9 +3,9 @@
  * AjoShield judge demo UI (16 Dec 2026, walletless revision).
  * DEMO MODE auto-starts as Guest Member #4: no wallet, no tBNB, steps
  * click through on session state alone. Wallet connection is a real,
- * non-blocking upgrade for the live version. No contract is deployed
- * yet (target BSC testnet 21 Dec); the @fhevm/sdk adapter is wired
- * after the 22 Dec Zama workshop. Sample handles are NOT ciphertexts
+ * non-blocking upgrade for the live version. v2 contracts are live
+ * on BSC testnet (17 Dec 2026); browser Live Mode still needs a
+ * hosted bot API and load test. Sample handles are NOT ciphertexts
  * and nothing here presents sample data as a live chain result.
  *
  * CRITICAL privacy rule, mirroring AjoShield.sol: settle reveals ONLY
@@ -41,9 +41,9 @@ function sampleHandle(seed) {
  *   createCircle() / faucetBond() / submitEntry(bid) /
  *   settleRound() -> { roundSettled, potFull } ONLY /
  *   decryptOwn() -> { claimable }
- * DemoAjoClient is active today. LiveBscAjoClient drops into the same
- * UI once deployment (21 Dec) and @fhevm/sdk 0.14.9 verification
- * (22 Dec workshop) land; until then it throws honestly.
+ * DemoAjoClient is the walletless default. The real LiveBscAjoClient
+ * lazy-loads from live-sdk.bundle.js (live-client.src.ts) against a
+ * hosted bot API; the stub class below is never used in live mode.
  */
 class DemoAjoClient {
   constructor(session) {
@@ -94,7 +94,7 @@ class DemoAjoClient {
 
 class LiveBscAjoClient {
   notWired() {
-    throw new Error('Live mode is not wired yet: BSC testnet deployment targets 21 Dec 2026 and the @fhevm/sdk adapter is verified at the 22 Dec Zama workshop. Demo mode stays fully clickable.');
+    throw new Error('Live mode needs a hosted bot API (?api=https://...) and the live bundle. Demo mode stays fully clickable.');
   }
   async createCircle() { this.notWired(); }
   async faucetBond() { this.notWired(); }
@@ -104,7 +104,7 @@ class LiveBscAjoClient {
 }
 
 const state = {
-  mode: 'demo', // 'demo' | 'live' — live is a stub until 21/22 Dec
+  mode: 'demo', // 'demo' | 'live' — live needs hosted bot API + bundle
   account: null, // optional wallet; never gates the demo
   phase: 'idle', // idle -> created -> bonded -> submitted -> settled -> decrypted
   session: 1,
@@ -172,7 +172,7 @@ async function connectWallet() {
       }
     }
     $('connectBtn').textContent = short(state.account) + ' (BSC Testnet 97)';
-    log('walletStatus', 'Wallet: connected ' + short(state.account) + ' on BSC testnet. Live signing is not wired until 21 Dec deploy + 22 Dec SDK check, so the guest demo continues unchanged and no transaction will be sent.');
+    log('walletStatus', 'Wallet: connected ' + short(state.account) + ' on BSC testnet. Use Live BSC Testnet with a hosted bot API to sign; the guest demo continues unchanged and no transaction will be sent from demo mode.');
   } catch (err) {
     log('walletStatus', 'Wallet: connection failed or was rejected (' + (err && err.message ? err.message : err) + '). The guest demo is unaffected.');
   }
@@ -207,12 +207,12 @@ async function submitBid() {
 
 async function settle() {
   $('settleBtn').disabled = true;
-  log('flowLog', 'DEMO: settleRound running… simulated KMS checkSignatures for the public potFull proof only.');
+  log('flowLog', 'DEMO: settleRound running… simulated public potFull decryption only. Live v2 anchors it on-chain via verifyPotFull / FHE.checkSignatures.');
   const r = await state.client.settleRound();
   state.phase = 'settled';
   // Only roundSettled + potFull are revealed. No winner, ever.
   log('flowLog', 'DEMO: roundSettled = ' + r.roundSettled + ', potFull = ' + r.potFull + '. That is all anyone sees. Every claimable balance updated obliviously; whose jumped stays sealed. Decrypt your own payout to learn your outcome.');
-  log('potLog', 'ROUND SETTLED · POT FULL — DEMO potFull proof: pot filled = true (sample). Live version verifies the relayer cleartext signature on-chain with FHE.checkSignatures. Winner and amounts stay sealed.');
+  log('potLog', 'ROUND SETTLED · POT FULL — DEMO potFull proof: pot filled = true (sample). Live v2 proved relayer public decryption potFull=true and anchored it on-chain with FHE.checkSignatures (verifyPotFull tx 0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b). Winner and amounts stay sealed.');
   log('decryptLog', 'Round settled (demo). Decrypt your own payout in Step 5 — only your balance, only for you.');
   render();
 }
@@ -268,6 +268,51 @@ async function setMode(mode) {
   render();
 }
 
+
+/*
+ * BscScan X-Ray vs Member View: recorded v2 live proof (17 Dec 2026,
+ * chain 97, factory session), displayed walletless. No transaction is
+ * sent and no sample data is presented as live. Still-pending rows
+ * say pending. potFull handle read back from the live v2 session:
+ * potFullProof[0] = 0x0d1b41b6...610000, publicly decrypted true,
+ * anchored on-chain by verifyPotFull(0).
+ */
+const LIVE_PROOF = {
+  ajo: '0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A',
+  potFullHandle: '0x0d1b41b669588c4efb16c792ee1d6b1cfe7bdc7229ff00000000000000610000',
+  publicRows: [
+    ['Circle (live v2 factory session)', '0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A'],
+    ['Factory (circleCount = 1)', '0x467453E2B7193A0eb0537477F1C7899C83E58c88'],
+    ['Token (v2 AjoTestToken)', '0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B'],
+    ['roundSettled[0]', 'true (currentRound = 1)'],
+    ['potFullProof[0] handle', '0x0d1b41b6…610000'],
+    ['Public decrypt', 'potFull = true, 489-byte KMS proof'],
+    ['verifyPotFull checkSignatures', 'LIVE tx 0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b, outcome true'],
+    ['Sealed bid handle (slot 13)', 'ACL DENIED: peer, outsider, and submitter'],
+    ['Winner / bids / amounts', 'SEALED: no public winner, losing bids never open'],
+    ['Liveness auto-fill smoke', 'pending: short-duration circle not yet run live'],
+  ],
+  memberRows: [
+    ['Own claimable (user-decrypted live)', '0'],
+    ['Own bond (user-decrypted live)', '50'],
+    ['Peer claimable / bond', 'ACL DENIED'],
+    ['Own accrued dividend mid-cycle', 'ACL DENIED until final round'],
+    ['Own sealed bid', 'ACL DENIED even to yourself, forever'],
+    ['cleanStanding one-bit proof', 'pending completed v2 cycle; grant is permanent, one bit only'],
+  ],
+};
+
+function renderXray() {
+  const fill = (id, rows) => {
+    const el = $(id);
+    if (!el) return;
+    el.innerHTML = rows.map(([k, v]) =>
+      '<li><strong>' + k + '</strong><span>' + v + '</span></li>').join('');
+  };
+  fill('xrayPublic', LIVE_PROOF.publicRows);
+  fill('xrayMember', LIVE_PROOF.memberRows);
+}
+
 function renderPeers() {
   const names = ['bot1', 'bot2', 'bot3'];
   $('peerHandles').innerHTML = names.map((n, i) =>
@@ -303,6 +348,7 @@ function wire() {
   slider.addEventListener('input', sync);
   sync();
   renderPeers();
+  renderXray();
   render(); // auto-start: Guest Member #4, Step 1 clickable on arrival
   if (window.ethereum && window.ethereum.on) {
     window.ethereum.on('accountsChanged', (a) => {
@@ -318,5 +364,5 @@ document.addEventListener('DOMContentLoaded', wire);
 
 // Exported for local logic simulation under Node; unused in browser.
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { DemoAjoClient, LiveBscAjoClient, sampleHandle, CONFIG };
+  module.exports = { DemoAjoClient, LiveBscAjoClient, sampleHandle, CONFIG, LIVE_PROOF };
 }

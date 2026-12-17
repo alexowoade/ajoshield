@@ -9,8 +9,10 @@ import { MockFheAdapter } from "../src/fheAdapter.js";
 import {
   assertBalanceFloors,
   expectedJudgeClaimable,
+  maybeCheckCleanStanding,
   parseBids,
   runUserDecryptChecks,
+  verifyPotFullOnChain,
   PHASES,
 } from "../src/liveRound.js";
 
@@ -35,6 +37,7 @@ void describe("live round helpers", () => {
       { name: "bot1", address: "0x1111111111111111111111111111111111111111", balanceWei: 15n, minWei: 15n },
     ]);
     assert.equal(PHASES[2], "Active");
+    assert.equal(PHASES[4], "Aborted");
   });
 
   void it("mock warmup encrypts zero and counts", async () => {
@@ -162,5 +165,60 @@ void describe("extended user decrypt matrix", () => {
     assert.match(lines.join("\n"), /peer bondOf ACL-denied/);
     assert.match(lines.join("\n"), /accruedDividendOf mid-cycle ACL-denied/);
     assert.match(lines.join("\n"), /slot13 .* ACL-denied/);
+  });
+});
+
+void describe("v2 potFull anchoring + cleanStanding gate", () => {
+  const pub = { value: true, abiEncodedClearValues: "0x01", decryptionProof: "0x1234" };
+  void it("verifyPotFullOnChain: verified / already / v1-skip / outcome mismatch", async () => {
+    const lines: string[] = [];
+    let sent = 0;
+    const ajo = {
+      potFullVerified: async () => false,
+      potFullOutcome: async () => true,
+      verifyPotFull: async () => { sent++; return { txHash: "0xabc" }; },
+    };
+    const r = await verifyPotFullOnChain({ ajo, round: 0n, pub, log: (l) => lines.push(l) });
+    assert.deepEqual(r, { status: "verified", txHash: "0xabc", outcome: true });
+    assert.equal(sent, 1);
+    const already = await verifyPotFullOnChain({
+      ajo: { ...ajo, potFullVerified: async () => true },
+      round: 0n, pub, log: (l) => lines.push(l),
+    });
+    assert.equal(already.status, "already-verified");
+    assert.equal(sent, 1, "already-verified sends no second tx");
+    const skipped = await verifyPotFullOnChain({ ajo: {}, round: 0n, pub, log: (l) => lines.push(l) });
+    assert.equal(skipped.status, "skipped-v1");
+    assert.match(lines.join("\n"), /not anchored/);
+    await assert.rejects(
+      verifyPotFullOnChain({
+        ajo: { ...ajo, potFullOutcome: async () => false },
+        round: 0n, pub, log: () => {},
+      }),
+      /outcome false != public decrypt true/,
+    );
+  });
+
+  void it("cleanStanding: Active skips gracefully, Complete decrypts own bit", async () => {
+    const judge = Wallet.createRandom();
+    const ajoAddress = "0xC31B974439e9f47BC14061Cf11Af827Fd6e44feb";
+    const lines: string[] = [];
+    const fhe = new MockFheAdapter();
+    const enc = await fhe.encryptUint64({ contractAddress: ajoAddress, userAddress: judge.address, value: 1n });
+    const ajo = { cleanStandingOf: async () => enc.handle };
+    // Existing settled Round 0 circle is Active: must skip, not fail.
+    assert.equal(
+      await maybeCheckCleanStanding({ phase: 2, ajo, fhe, ajoAddress, judge: { address: judge.address, signer: judge }, log: (l) => lines.push(l) }),
+      null,
+    );
+    assert.match(lines.join("\n"), /cleanStanding skipped: phase=Active/);
+    assert.equal(
+      await maybeCheckCleanStanding({ phase: 3, ajo, fhe, ajoAddress, judge: { address: judge.address, signer: judge }, log: () => {} }),
+      true,
+    );
+    assert.equal(
+      await maybeCheckCleanStanding({ phase: 3, ajo: {}, fhe, ajoAddress, judge: { address: judge.address, signer: judge }, log: () => {} }),
+      null,
+    );
   });
 });

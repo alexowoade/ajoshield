@@ -6,6 +6,10 @@
  * never returned (but defaults are public in this repo: demo scenario,
  * not secret from repo readers). Binds HOST (default 127.0.0.1); public
  * hosting needs a reverse proxy/tunnel in front.
+ * v2: session responses carry round/bond durations and on-chain
+ * deadlines (null on a v1 ABI); settle works post-deadline too, where
+ * the contract auto-fills non-submitters in the settle tx. Auth is
+ * unchanged: settle/bot-bids still require the session token.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -15,7 +19,7 @@ import { BotTxQueue } from "./botQueue.js";
 import { ZamaFheSdkAdapter } from "./fheAdapter.js";
 import { loadBotKeystores } from "./keystore.js";
 import { SessionRateLimiter } from "./rateLimit.js";
-import { AjoBotRunner, BSC_TESTNET_CHAIN_ID, ethersConnector, loadArtifacts, type JudgeSession } from "./runner.js";
+import { AjoBotRunner, BSC_TESTNET_CHAIN_ID, ajoCapabilities, durationsFromEnv, factoryAddressFromEnv, ethersConnector, loadArtifacts, readMissingMembers, type JudgeSession } from "./runner.js";
 import { createBscProvider, pickRpcUrl, resolveRpcUrls } from "./rpc.js";
 
 export interface ServerDeps {
@@ -26,10 +30,15 @@ export interface ServerDeps {
   tokenAddress: string; corsOrigin?: string; trustProxy?: boolean;
   minBotGasWei?: bigint; limiter?: SessionRateLimiter;
   defaultBotBids?: readonly [bigint,bigint,bigint];
+  /** v2 durations the runner creates sessions with (health display). */
+  sessionDurations?: { roundDuration: bigint; bondDuration: bigint };
+  /** Refresh on-chain deadlines after settle (nulls on v1 ABI). */
+  deadlineReader?: (ajoAddress:string)=>Promise<{bondDeadline?:bigint;roundDeadline?:bigint}>;
 }
 interface Stored { ajoAddress:string; judgeAddress:string; token:string;
   roundsSubmitted:Set<number>; inFlight:Set<string>; createdAt:number;
-  botAddresses:[string,string,string]; contributionTarget:string; bondTarget:string; depositPerBot:string; }
+  botAddresses:[string,string,string]; contributionTarget:string; bondTarget:string; depositPerBot:string;
+  roundDuration:string|null; bondDuration:string|null; bondDeadline:string|null; roundDeadline:string|null; }
 const MAX_BODY=4096;
 function send(res:ServerResponse,status:number,body:unknown,cors:string){
   res.writeHead(status,{"Content-Type":"application/json; charset=utf-8","Access-Control-Allow-Origin":cors,
@@ -70,14 +79,17 @@ export function createJudgeApiServer(deps:ServerDeps):Server{
     return rows.map(r=>({address:r.address,balanceWei:r.balanceWei.toString()}));
   }
   const pub=(s:Stored)=>({ajoAddress:s.ajoAddress,judgeAddress:s.judgeAddress,botAddresses:s.botAddresses,
-    contributionTarget:s.contributionTarget,bondTarget:s.bondTarget,depositPerBot:s.depositPerBot,tokenAddress:deps.tokenAddress});
+    contributionTarget:s.contributionTarget,bondTarget:s.bondTarget,depositPerBot:s.depositPerBot,tokenAddress:deps.tokenAddress,
+    roundDuration:s.roundDuration,bondDuration:s.bondDuration,bondDeadline:s.bondDeadline,roundDeadline:s.roundDeadline});
   return createServer(async(req,res)=>{
     const method=req.method??"GET";
     const pathname=new URL(req.url??"/","http://127.0.0.1").pathname;
     if(method==="OPTIONS"){res.writeHead(204,{"Access-Control-Allow-Origin":cors,"Access-Control-Allow-Methods":"GET, POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type, x-session-token"});res.end();return;}
     try{
       if(method==="GET"&&pathname==="/api/health"){
-        try{send(res,200,{ok:true,chainId:97,tokenAddress:deps.tokenAddress,bots:await gas(),activeSessions:sessions.size},cors);}
+        try{send(res,200,{ok:true,chainId:97,tokenAddress:deps.tokenAddress,bots:await gas(),activeSessions:sessions.size,
+          roundDuration:deps.sessionDurations?deps.sessionDurations.roundDuration.toString():null,
+          bondDuration:deps.sessionDurations?deps.sessionDurations.bondDuration.toString():null},cors);}
         catch(e){send(res,503,{ok:false,error:e instanceof Error?e.message:String(e)},cors);} return;
       }
       if(method==="POST"&&pathname==="/api/sessions"){
@@ -101,6 +113,8 @@ export function createJudgeApiServer(deps:ServerDeps):Server{
           const stored:Stored={ajoAddress:s.ajoAddress,judgeAddress:s.judgeAddress,botAddresses:s.botAddresses,
             contributionTarget:s.contributionTarget.toString(),bondTarget:s.bondTarget.toString(),
             depositPerBot:s.depositPerBot.toString(),token:randomBytes(32).toString("hex"),
+            roundDuration:s.roundDuration?.toString()??null,bondDuration:s.bondDuration?.toString()??null,
+            bondDeadline:s.bondDeadline?.toString()??null,roundDeadline:s.roundDeadline?.toString()??null,
             roundsSubmitted:new Set(),inFlight:new Set(),createdAt:Date.now()};
           sessions.set(s.ajoAddress.toLowerCase(),stored);
           send(res,201,{...pub(stored),sessionToken:stored.token},cors);
@@ -115,8 +129,16 @@ export function createJudgeApiServer(deps:ServerDeps):Server{
         if(m[2]==="settle"){
           if(stored.inFlight.has("settle")){send(res,409,{error:"settle already in flight"},cors);return;}
           stored.inFlight.add("settle");
-          try{await deps.runner.settleRound(stored.ajoAddress);
-            send(res,200,{ajoAddress:stored.ajoAddress,roundSettled:true},cors);}
+          try{const settled=await deps.runner.settleRound(stored.ajoAddress);
+            // Post-deadline settle auto-fills on-chain; refresh the
+            // next round's deadline for the UI. A read failure does not
+            // un-settle the round: report nulls, keep roundSettled true.
+            if(deps.deadlineReader){try{const d=await deps.deadlineReader(stored.ajoAddress);
+              stored.bondDeadline=d.bondDeadline?.toString()??stored.bondDeadline;
+              stored.roundDeadline=d.roundDeadline?.toString()??stored.roundDeadline;}catch{/* keep prior */}}
+            send(res,200,{ajoAddress:stored.ajoAddress,roundSettled:true,
+              settleTxHash:(settled as {txHash?:string}|undefined)?.txHash??null,
+              bondDeadline:stored.bondDeadline,roundDeadline:stored.roundDeadline},cors);}
           finally{stored.inFlight.delete("settle");}
           return;
         }
@@ -144,7 +166,7 @@ export function createJudgeApiServer(deps:ServerDeps):Server{
 }
 async function startServer():Promise<void>{
   const rpcUrl=await pickRpcUrl(resolveRpcUrls(),{log:console.log});
-  const tokenAddress=process.env.AJO_TOKEN_ADDRESS??"0xEd2E15B9455552C912C2622269d8cBB8004D94b1";
+  const tokenAddress=process.env.AJO_TOKEN_ADDRESS??"0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B";
   const port=Number(process.env.PORT??8787), host=process.env.HOST??"127.0.0.1";
   const artifacts=await loadArtifacts();
   const provider=createBscProvider(rpcUrl);
@@ -160,11 +182,22 @@ async function startServer():Promise<void>{
     const warmMs=await fhe.warmup({contractAddress:tokenAddress,userAddress:loaded[0].address});
     console.log(`[warmup] done in ${warmMs} ms; judge sessions now fast`);
   }
+  const durations=durationsFromEnv();
+  const caps=ajoCapabilities(artifacts.ajoAbi);
+  const deadlineReader=async(a:string)=>{
+    if(!caps.hasDeadlines)return{};
+    const c=new Contract(a,artifacts.ajoAbi,provider);
+    return{bondDeadline:(await c.bondDeadline()) as bigint,roundDeadline:(await c.roundDeadline()) as bigint};
+  };
   const runner=new AjoBotRunner({bots:[BotTxQueue.fromLoadedBot(loaded[0]),BotTxQueue.fromLoadedBot(loaded[1]),BotTxQueue.fromLoadedBot(loaded[2])],
-    tokenAddress,fhe,connector:ethersConnector(artifacts)});
+    tokenAddress,fhe,connector:ethersConnector(artifacts),ajoAbi:artifacts.ajoAbi,...durations,deadlineReader,
+    missingMembersReader:async(a:string)=>caps.hasAutoFill?readMissingMembers(new Contract(a,artifacts.ajoAbi,provider) as never):{missing:[]},
+    factoryAddress:factoryAddressFromEnv(),factoryAbi:artifacts.factoryAbi});
   const server=createJudgeApiServer({runner,balanceReader:provider,tokenAddress,
     roundReader:async(a)=>Number(await new Contract(a,artifacts.ajoAbi,provider).currentRound()),
+    sessionDurations:durations,deadlineReader,
     corsOrigin:process.env.CORS_ORIGIN??"*",trustProxy:process.env.TRUST_PROXY==="true"});
+  console.log(`[v2] durations round=${durations.roundDuration}s bond=${durations.bondDuration}s verifyPotFull=${caps.hasVerifyPotFull} deadlines=${caps.hasDeadlines}`);
   server.listen(port,host,()=>console.log(`[AjoShield Bot API] http://${host}:${port} chain=97 token=${tokenAddress}`));
 }
 if(process.argv[1]===fileURLToPath(import.meta.url))

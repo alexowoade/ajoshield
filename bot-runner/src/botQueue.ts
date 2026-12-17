@@ -14,9 +14,14 @@
 import type { LoadedBot } from "./keystore.js";
 
 /** Minimal transaction shape the queue needs (ethers TransactionResponse fits). */
+export interface QueuedTxReceipt {
+  status: number | null;
+  /** Present on real ethers receipts; used to parse factory events. */
+  logs?: readonly { address: string; topics: readonly string[]; data: string }[];
+}
 export interface QueuedTx {
   hash: string;
-  wait(confirmations?: number): Promise<{ status: number | null } | null>;
+  wait(confirmations?: number): Promise<QueuedTxReceipt | null>;
 }
 
 /** Minimal signer shape the queue needs (ethers Wallet fits). */
@@ -84,7 +89,7 @@ export class BotTxQueue<S extends QueueSigner = QueueSigner> {
     label: string,
     sendFn: QueuedTxFn<S>,
     confirmations = 1,
-  ): Promise<{ status: number | null }> {
+  ): Promise<QueuedTxReceipt> {
     if (this.depth >= this.maxQueueDepth) {
       return Promise.reject(
         new Error(`[${this.name}] queue full (${this.maxQueueDepth}); refusing "${label}"`),
@@ -118,7 +123,7 @@ export class BotTxQueue<S extends QueueSigner = QueueSigner> {
     label: string,
     sendFn: QueuedTxFn<S>,
     confirmations: number,
-  ): Promise<{ status: number | null }> {
+  ): Promise<QueuedTxReceipt> {
     const provider = this.signer.provider;
     if (!provider) {
       throw new Error(`[${this.name}] signer has no attached provider`);

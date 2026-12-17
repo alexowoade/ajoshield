@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { network } from 'hardhat';
-import { encodeAbiParameters, keccak256, zeroAddress } from 'viem';
+import { decodeEventLog, encodeAbiParameters, keccak256, zeroAddress } from 'viem';
 
 void describe('AjoShield', async function () {
   const connection = await network.create();
@@ -11,6 +11,10 @@ void describe('AjoShield', async function () {
   const [a, b, c, d, outsider] = wallets;
   const members = [a, b, c, d];
   const memberAddrs = members.map((w) => w.account.address);
+  // Long durations: dec() advances chain time 1h per decrypt, and
+  // these v1-behaviour tests must never trip a v2 deadline.
+  const ROUND_SECS = 2592000n; // 30 days
+  const BOND_SECS = 2592000n; // 30 days
 
   async function deploy() {
     return viem.deployContract('AjoShield');
@@ -42,9 +46,28 @@ void describe('AjoShield', async function () {
     });
   }
 
+  async function advanceTime(secs: number) {
+    const publicClient = await viem.getPublicClient();
+    await publicClient.request({ method: 'evm_increaseTime', params: [secs] } as never);
+    await publicClient.request({ method: 'evm_mine', params: [] } as never);
+  }
+
+  async function decBool(
+    contract: { address: `0x${string}` },
+    wallet: (typeof wallets)[number],
+    handle: `0x${string}`,
+  ) {
+    await advanceTime(3600); // same wall-clock guard as dec()
+    return fhevm.helpers.decryptBool({
+      ebool: handle,
+      contractAddress: contract.address,
+      userAddress: wallet.account.address,
+    });
+  }
+
   async function setupCircle() {
     const ajo = await deploy();
-    await ajo.write.createCircle([memberAddrs, 100n, 50n, zeroAddress]);
+    await ajo.write.createCircle([memberAddrs, 100n, 50n, zeroAddress, ROUND_SECS, BOND_SECS]);
     for (const w of members) {
       const bond = await enc(ajo, w, 50);
       await ajo.write.postBond([bond.externalEuint64, bond.inputProof], { account: w.account });
@@ -68,23 +91,23 @@ void describe('AjoShield', async function () {
 
   void it('rejects circles outside 4-8 members', async function () {
     const ajo = await deploy();
-    await assert.rejects(ajo.write.createCircle([[a.account.address, b.account.address, c.account.address], 100n, 50n, zeroAddress]));
+    await assert.rejects(ajo.write.createCircle([[a.account.address, b.account.address, c.account.address], 100n, 50n, zeroAddress, ROUND_SECS, BOND_SECS]));
     const nine = wallets.slice(0, 9).map((w) => w.account.address);
-    await assert.rejects(ajo.write.createCircle([nine, 100n, 50n, zeroAddress]));
+    await assert.rejects(ajo.write.createCircle([nine, 100n, 50n, zeroAddress, ROUND_SECS, BOND_SECS]));
   });
 
   void it('rejects duplicate members and double creation', async function () {
     const ajo = await deploy();
     await assert.rejects(
-      ajo.write.createCircle([[a.account.address, a.account.address, b.account.address, c.account.address], 100n, 50n, zeroAddress]),
+      ajo.write.createCircle([[a.account.address, a.account.address, b.account.address, c.account.address], 100n, 50n, zeroAddress, ROUND_SECS, BOND_SECS]),
     );
-    await ajo.write.createCircle([memberAddrs, 100n, 50n, zeroAddress]);
-    await assert.rejects(ajo.write.createCircle([memberAddrs, 100n, 50n, zeroAddress]));
+    await ajo.write.createCircle([memberAddrs, 100n, 50n, zeroAddress, ROUND_SECS, BOND_SECS]);
+    await assert.rejects(ajo.write.createCircle([memberAddrs, 100n, 50n, zeroAddress, ROUND_SECS, BOND_SECS]));
   });
 
   void it('guards phases: no submit before bonding, no settle before all submit, no double submit', async function () {
     const ajo = await deploy();
-    await ajo.write.createCircle([memberAddrs, 100n, 50n, zeroAddress]);
+    await ajo.write.createCircle([memberAddrs, 100n, 50n, zeroAddress, ROUND_SECS, BOND_SECS]);
     await assert.rejects(submit(ajo, a, 100, 0)); // still Bonding
     for (const w of members) {
       const bond = await enc(ajo, w, 50);
@@ -212,7 +235,7 @@ void describe('AjoShield', async function () {
   void it('zero-dust conservation invariant: minted == wallets after full cycle, auto-cover and remainder bids', async function () {
     const token = await viem.deployContract('AjoTestToken');
     const ajo = await deploy();
-    await ajo.write.createCircle([memberAddrs, 100n, 50n, token.address]);
+    await ajo.write.createCircle([memberAddrs, 100n, 50n, token.address, ROUND_SECS, BOND_SECS]);
 
     // Each member faucets exactly 500 (total minted 2000). A deposits
     // only 410, so after the 50 bond A's deposit (360) runs short in
@@ -307,7 +330,7 @@ void describe('AjoShield', async function () {
   void it('surplus deposit sweep: over-deposit beyond bond + n*contribution is returned by reclaimBond', async function () {
     const token = await viem.deployContract('AjoTestToken');
     const ajo = await deploy();
-    await ajo.write.createCircle([memberAddrs, 100n, 50n, token.address]);
+    await ajo.write.createCircle([memberAddrs, 100n, 50n, token.address, ROUND_SECS, BOND_SECS]);
 
     // Exact need is bond 50 + 4 rounds * 100 = 450. A faucets 1000 and
     // deposits 700, i.e. 250 surplus that must not stay locked in
@@ -379,7 +402,7 @@ void describe('AjoShield', async function () {
   void it('token path: faucet, transferAndCall deposit, bond and submit from deposit, withdraw to token', async function () {
     const token = await viem.deployContract('AjoTestToken');
     const ajo = await deploy();
-    await ajo.write.createCircle([memberAddrs, 100n, 50n, token.address]);
+    await ajo.write.createCircle([memberAddrs, 100n, 50n, token.address, ROUND_SECS, BOND_SECS]);
     // Each member faucets 500, deposits 450 into AjoShield.
     for (const w of members) {
       await token.write.faucetMint([w.account.address, 500n]);
@@ -412,4 +435,396 @@ void describe('AjoShield', async function () {
     assert.equal(tokenBal, 150n);
     assert.equal(await dec(ajo, a, await ajo.read.claimableOf([a.account.address])), 240n);
   });
+  // ---------------- v2: liveness, verifyPotFull, cleanStanding,
+  // mock-token seam, factory ----------------
+
+  void it('v2: zero round/bond duration is rejected, never means no deadline', async function () {
+    const ajo = await deploy();
+    await assert.rejects(ajo.write.createCircle([memberAddrs, 100n, 50n, zeroAddress, 0n, BOND_SECS]));
+    await assert.rejects(ajo.write.createCircle([memberAddrs, 100n, 50n, zeroAddress, ROUND_SECS, 0n]));
+    await ajo.write.createCircle([memberAddrs, 100n, 50n, zeroAddress, 120n, 120n]);
+    assert.equal(await ajo.read.roundDuration(), 120n);
+    assert.equal(await ajo.read.bondDuration(), 120n);
+    assert.ok((await ajo.read.bondDeadline()) > 0n);
+  });
+
+  void it('v2 bonding expiry: abort unlocks bond + surplus deposit reclaim and withdraw', async function () {
+    const token = await viem.deployContract('AjoTestToken');
+    const ajo = await deploy();
+    await ajo.write.createCircle([memberAddrs, 100n, 50n, token.address, ROUND_SECS, 120n]);
+    // A and B deposit 450 and bond. C deposits 200 but never bonds.
+    // D does nothing: bonding can never complete.
+    const deposits = [450, 450, 200];
+    for (let i = 0; i < 3; i++) {
+      const w = members[i];
+      await token.write.faucetMint([w.account.address, 500n]);
+      const dep = await fhevm.helpers.encryptUint64({
+        value: deposits[i],
+        contractAddress: token.address,
+        userAddress: w.account.address,
+      });
+      await token.write.confidentialTransferAndCall([ajo.address, dep.externalEuint64, dep.inputProof, '0x'], {
+        account: w.account,
+      });
+      if (i < 2) await ajo.write.postBondFromDeposit({ account: w.account });
+    }
+    assert.equal(Number(await ajo.read.phase()), 1); // Bonding
+    await assert.rejects(ajo.write.expireBonding()); // deadline not reached
+    await assert.rejects(ajo.write.reclaimBond({ account: a.account })); // still Bonding
+
+    await advanceTime(121);
+    // Late bonding is closed even before anyone calls expireBonding.
+    await assert.rejects(ajo.write.postBondFromDeposit({ account: c.account }));
+    // Permissionless: an outsider aborts the circle.
+    await ajo.write.expireBonding({ account: outsider.account });
+    assert.equal(Number(await ajo.read.phase()), 4); // Aborted
+    await assert.rejects(ajo.write.expireBonding()); // no double-abort
+    await assert.rejects(ajo.write.settleRound()); // no rounds in Aborted
+
+    // A reclaims bond 50 + surplus deposit 400, withdraws all to token.
+    await ajo.write.reclaimBond({ account: a.account });
+    assert.equal(await dec(ajo, a, await ajo.read.claimableOf([a.account.address])), 450n);
+    assert.equal(await dec(ajo, a, await ajo.read.bondOf([a.account.address])), 0n);
+    assert.equal(await dec(ajo, a, await ajo.read.depositOf([a.account.address])), 0n);
+    const wA = await enc(ajo, a, 450);
+    await ajo.write.withdraw([wA.externalEuint64, wA.inputProof], { account: a.account });
+    assert.equal(await dec(token, a, await token.read.confidentialBalanceOf([a.account.address])), 500n);
+
+    // C never bonded: whole 200 deposit comes back the same way.
+    await ajo.write.reclaimBond({ account: c.account });
+    assert.equal(await dec(ajo, c, await ajo.read.claimableOf([c.account.address])), 200n);
+    const wC = await enc(ajo, c, 200);
+    await ajo.write.withdraw([wC.externalEuint64, wC.inputProof], { account: c.account });
+    assert.equal(await dec(token, c, await token.read.confidentialBalanceOf([c.account.address])), 500n);
+
+    // D put nothing in, gets nothing out, and does not revert.
+    await ajo.write.reclaimBond({ account: d.account });
+    assert.equal(await dec(ajo, d, await ajo.read.claimableOf([d.account.address])), 0n);
+  });
+
+  void it('v2 round deadline: early settle reverts, autoFill + settle auto-fill exhaust bonds, pot short', async function () {
+    const ajo = await deploy();
+    await ajo.write.createCircle([memberAddrs, 100n, 50n, zeroAddress, 120n, BOND_SECS]);
+    for (const w of members) {
+      const bond = await enc(ajo, w, 50);
+      await ajo.write.postBond([bond.externalEuint64, bond.inputProof], { account: w.account });
+    }
+    assert.ok((await ajo.read.roundDeadline()) > 0n);
+    // A and B submit; C and D go silent.
+    await submit(ajo, a, 100, 60);
+    await submit(ajo, b, 100, 10);
+    await assert.rejects(ajo.write.settleRound()); // early: before deadline
+    await assert.rejects(ajo.write.autoFill([c.account.address])); // early fill
+    await assert.rejects(ajo.write.autoFill([a.account.address])); // already submitted
+    await assert.rejects(ajo.write.autoFill([outsider.account.address])); // not a member
+
+    await advanceTime(121);
+    // Permissionless single fill: C has no deposit, so paid 0 and the
+    // bond auto-covers 50 (bond exhausted), bid forced 0.
+    await ajo.write.autoFill([c.account.address], { account: outsider.account });
+    assert.equal(await ajo.read.submittedThisRound([c.account.address]), true);
+    // settleRound auto-fills the remaining non-submitter D the same way.
+    const settleHash = await ajo.write.settleRound();
+    const publicClient = await viem.getPublicClient();
+    const receipt = await publicClient.getTransactionReceipt({ hash: settleHash });
+    const autoFilled = receipt.logs
+      .map((log) => {
+        try {
+          return decodeEventLog({ abi: ajo.abi, data: log.data, topics: log.topics });
+        } catch {
+          return null;
+        }
+      })
+      .filter((e) => e?.eventName === 'RoundAutoFilled');
+    assert.equal(autoFilled.length, 1);
+    assert.equal((autoFilled[0]!.args as { round: bigint; count: bigint }).round, 0n);
+    assert.equal((autoFilled[0]!.args as { round: bigint; count: bigint }).count, 1n); // D only; C was pre-filled
+    assert.equal(await ajo.read.roundSettled([0n]), true);
+    // Round 1 deadline restarted at settle: immediate settle reverts.
+    // (Checked before any dec(), which advances chain time 1h.)
+    await assert.rejects(ajo.write.settleRound());
+
+    // Pot = 100+100+50+50 = 300, short of 400: potFull false.
+    const potFull = await fhevm.helpers.decryptPublicBool({ ebool: await ajo.read.potFullProof([0n]) });
+    assert.equal(potFull, false);
+    // A wins at 60: payout 240, dividend 20 to each non-winner.
+    assert.equal(await dec(ajo, a, await ajo.read.claimableOf([a.account.address])), 240n);
+    assert.equal(await dec(ajo, c, await ajo.read.bondOf([c.account.address])), 0n); // exhausted
+    assert.equal(await dec(ajo, d, await ajo.read.bondOf([d.account.address])), 0n); // exhausted
+    assert.equal(await dec(ajo, b, await ajo.read.bondOf([b.account.address])), 50n); // untouched
+  });
+
+  void it('v2 griefing: round-0 winner stops submitting, all-but-one miss, circle still settles', async function () {
+    const ajo = await deploy();
+    await ajo.write.createCircle([memberAddrs, 100n, 50n, zeroAddress, 120n, BOND_SECS]);
+    for (const w of members) {
+      const bond = await enc(ajo, w, 50);
+      await ajo.write.postBond([bond.externalEuint64, bond.inputProof], { account: w.account });
+    }
+    // Round 0: everyone in, A wins at 60.
+    await submit(ajo, a, 100, 60);
+    await submit(ajo, b, 100, 10);
+    await submit(ajo, c, 100, 0);
+    await submit(ajo, d, 100, 30);
+    await ajo.write.settleRound();
+    // Round 1: only B submits. Winner A and C, D all go silent.
+    await submit(ajo, b, 100, 10);
+    await assert.rejects(ajo.write.settleRound());
+    await advanceTime(121);
+    await ajo.write.settleRound(); // auto-fills A, C, D: 50 from each bond
+    assert.equal(await ajo.read.roundSettled([1n]), true);
+    // Pot = 100 + 50*3 = 250. B wins at 10: share 3, remainder 1,
+    // payout 250-10+1 = 241.
+    assert.equal(await dec(ajo, b, await ajo.read.claimableOf([b.account.address])), 241n);
+    const potFull = await fhevm.helpers.decryptPublicBool({ ebool: await ajo.read.potFullProof([1n]) });
+    assert.equal(potFull, false);
+  });
+
+  void it('v2 verifyPotFull: valid KMS proof verifies on-chain, tampered/wrong-round/unsettled revert, idempotent', async function () {
+    const ajo = await setupCircle();
+    for (const w of members) await submit(ajo, w, 100, 0);
+    await ajo.write.settleRound(); // round 0, pot full
+    // Unsettled round reverts before any signature check.
+    await assert.rejects(ajo.write.verifyPotFull([1n, '0x', '0x']));
+    await assert.rejects(ajo.write.verifyPotFull([99n, '0x', '0x']));
+
+    const { clearValue, checkSignaturesArgs } = await fhevm.helpers.decryptPublicBoolWithSignatures({
+      ebool: await ajo.read.potFullProof([0n]),
+    });
+    assert.equal(clearValue, true);
+    // Tampered cleartext (false) with the genuine proof: KMS check fails.
+    const tampered = encodeAbiParameters([{ type: 'bool' }], [false]);
+    await assert.rejects(ajo.write.verifyPotFull([0n, tampered, checkSignaturesArgs.decryptionProof]));
+    assert.equal(await ajo.read.potFullVerified([0n]), false);
+
+    // Settle round 1, then replay round 0's proof against round 1:
+    // handle mismatch, KMS check fails.
+    for (const w of members) await submit(ajo, w, 100, 0);
+    await ajo.write.settleRound();
+    await assert.rejects(
+      ajo.write.verifyPotFull([1n, checkSignaturesArgs.abiEncodedCleartexts, checkSignaturesArgs.decryptionProof]),
+    );
+
+    // Genuine verification, called by an outsider (anyone may).
+    await ajo.write.verifyPotFull(
+      [0n, checkSignaturesArgs.abiEncodedCleartexts, checkSignaturesArgs.decryptionProof],
+      { account: outsider.account },
+    );
+    assert.equal(await ajo.read.potFullVerified([0n]), true);
+    assert.equal(await ajo.read.potFullOutcome([0n]), true);
+    // Idempotent: second call returns silently, outcome locked, even
+    // with garbage arguments.
+    await ajo.write.verifyPotFull([0n, '0x', '0x']);
+    assert.equal(await ajo.read.potFullOutcome([0n]), true);
+
+    // False outcome verifies too: bonds of 10 cannot cover a zero
+    // contribution, pot = 310, potFull = false.
+    const ajo2 = await deploy();
+    await ajo2.write.createCircle([memberAddrs, 100n, 50n, zeroAddress, ROUND_SECS, BOND_SECS]);
+    for (const w of members) {
+      const bond = await enc(ajo2, w, 10);
+      await ajo2.write.postBond([bond.externalEuint64, bond.inputProof], { account: w.account });
+    }
+    await submit(ajo2, a, 100, 0);
+    await submit(ajo2, b, 100, 0);
+    await submit(ajo2, c, 100, 0);
+    await submit(ajo2, d, 0, 0);
+    await ajo2.write.settleRound();
+    const res2 = await fhevm.helpers.decryptPublicBoolWithSignatures({
+      ebool: await ajo2.read.potFullProof([0n]),
+    });
+    assert.equal(res2.clearValue, false);
+    await ajo2.write.verifyPotFull([0n, res2.checkSignaturesArgs.abiEncodedCleartexts, res2.checkSignaturesArgs.decryptionProof]);
+    assert.equal(await ajo2.read.potFullVerified([0n]), true);
+    assert.equal(await ajo2.read.potFullOutcome([0n]), false);
+  });
+
+  void it('v2 cleanStanding: depleted or below-target bond is not clean; grant is one permanent bit', async function () {
+    const ajo = await deploy();
+    await ajo.write.createCircle([memberAddrs, 100n, 50n, zeroAddress, ROUND_SECS, BOND_SECS]);
+    // A, B, D post full 50. C posts only 20 (below target).
+    const bonds = [50, 50, 20, 50];
+    for (let i = 0; i < 4; i++) {
+      const bond = await enc(ajo, members[i], bonds[i]);
+      await ajo.write.postBond([bond.externalEuint64, bond.inputProof], { account: members[i].account });
+    }
+    // Granting before Complete reverts.
+    await assert.rejects(ajo.write.grantStandingProof([outsider.account.address], { account: b.account }));
+    // Round 0: A pays short (60), bond auto-covers 40, A wins at 60.
+    await submit(ajo, a, 60, 60);
+    await submit(ajo, b, 100, 10);
+    await submit(ajo, c, 100, 0);
+    await submit(ajo, d, 100, 30);
+    await ajo.write.settleRound();
+    // Rounds 1-3: everyone pays in full; B, D, then C win.
+    const bids = [
+      [0, 30, 0, 0],
+      [0, 0, 0, 45],
+      [0, 0, 0, 0],
+    ];
+    for (const roundBids of bids) {
+      for (let i = 0; i < 4; i++) await submit(ajo, members[i], 100, roundBids[i]);
+      await ajo.write.settleRound();
+    }
+    assert.equal(Number(await ajo.read.phase()), 3); // Complete
+
+    // A: bond depleted 50 -> 10, not clean. B: untouched full bond,
+    // clean. C: untouched but initial 20 < target 50, not clean.
+    // D: untouched full bond, clean.
+    assert.equal(await decBool(ajo, a, await ajo.read.cleanStandingOf([a.account.address])), false);
+    assert.equal(await decBool(ajo, b, await ajo.read.cleanStandingOf([b.account.address])), true);
+    assert.equal(await decBool(ajo, c, await ajo.read.cleanStandingOf([c.account.address])), false);
+    assert.equal(await decBool(ajo, d, await ajo.read.cleanStandingOf([d.account.address])), true);
+    // Peer cannot read another member's bit before a grant.
+    await assert.rejects(decBool(ajo, outsider, await ajo.read.cleanStandingOf([b.account.address])));
+
+    await assert.rejects(ajo.write.grantStandingProof([zeroAddress], { account: b.account }));
+    await assert.rejects(ajo.write.grantStandingProof([outsider.account.address], { account: outsider.account }));
+    // B grants the outsider (verifier): exactly one bit becomes readable.
+    await ajo.write.grantStandingProof([outsider.account.address], { account: b.account });
+    assert.equal(await decBool(ajo, outsider, await ajo.read.cleanStandingOf([b.account.address])), true);
+    // A's bit stays sealed until A grants; then it reads false.
+    await assert.rejects(decBool(ajo, outsider, await ajo.read.cleanStandingOf([a.account.address])));
+    await ajo.write.grantStandingProof([outsider.account.address], { account: a.account });
+    assert.equal(await decBool(ajo, outsider, await ajo.read.cleanStandingOf([a.account.address])), false);
+
+    // Reclaim zeroes the bond but must not touch cleanStanding.
+    await ajo.write.reclaimBond({ account: b.account });
+    assert.equal(await dec(ajo, b, await ajo.read.bondOf([b.account.address])), 0n);
+    assert.equal(await decBool(ajo, b, await ajo.read.cleanStandingOf([b.account.address])), true);
+  });
+
+  void it('v2 mock-token seam: second token instance, silent-zero deposit and withdraw keep ledger exact', async function () {
+    // Token-agnostic seam proof ONLY. This is a second local mock, not
+    // live canonical cUSDCMock (0xbD875FBC6048461f703691793049Da082CeF9e78
+    // on BSC testnet); live compatibility stays unclaimed until a real
+    // chain-97 circle runs against it.
+    const token = await viem.deployContract('AjoTestToken');
+    const ajo = await deploy();
+    await ajo.write.createCircle([memberAddrs, 100n, 50n, token.address, ROUND_SECS, BOND_SECS]);
+    await token.write.faucetMint([a.account.address, 105n]);
+    // Over-balance transferAndCall silently moves zero; the receiver
+    // credits the ACTUAL amount (0), not the requested 1000.
+    const over = await fhevm.helpers.encryptUint64({
+      value: 1000,
+      contractAddress: token.address,
+      userAddress: a.account.address,
+    });
+    await token.write.confidentialTransferAndCall([ajo.address, over.externalEuint64, over.inputProof, '0x'], {
+      account: a.account,
+    });
+    assert.equal(await dec(ajo, a, await ajo.read.depositOf([a.account.address])), 0n);
+    assert.equal(await dec(token, a, await token.read.confidentialBalanceOf([a.account.address])), 105n);
+    // Real deposit of 5 credits exactly 5.
+    const dep5 = await fhevm.helpers.encryptUint64({
+      value: 5,
+      contractAddress: token.address,
+      userAddress: a.account.address,
+    });
+    await token.write.confidentialTransferAndCall([ajo.address, dep5.externalEuint64, dep5.inputProof, '0x'], {
+      account: a.account,
+    });
+    assert.equal(await dec(ajo, a, await ajo.read.depositOf([a.account.address])), 5n);
+
+    // Ledger-funded round (encrypted bonds/contributions, token holds
+    // only A's 5): A wins 340 of claimable the token cannot back.
+    for (const w of members) {
+      const bond = await enc(ajo, w, 50);
+      await ajo.write.postBond([bond.externalEuint64, bond.inputProof], { account: w.account });
+    }
+    await submit(ajo, a, 100, 60);
+    await submit(ajo, b, 100, 10);
+    await submit(ajo, c, 100, 0);
+    await submit(ajo, d, 100, 30);
+    await ajo.write.settleRound();
+    assert.equal(await dec(ajo, a, await ajo.read.claimableOf([a.account.address])), 340n);
+    // Withdraw 100: token silently transfers 0 (AjoShield holds only
+    // 5, and silent-zero is all-or-nothing), ledger debits the ACTUAL
+    // 0, claimable and wallet unchanged. No desync, no leak via revert.
+    const w100 = await enc(ajo, a, 100);
+    await ajo.write.withdraw([w100.externalEuint64, w100.inputProof], { account: a.account });
+    assert.equal(await dec(ajo, a, await ajo.read.claimableOf([a.account.address])), 340n);
+    assert.equal(await dec(token, a, await token.read.confidentialBalanceOf([a.account.address])), 100n);
+    // Withdraw within the token's actual balance moves exactly that.
+    const w5 = await enc(ajo, a, 5);
+    await ajo.write.withdraw([w5.externalEuint64, w5.inputProof], { account: a.account });
+    assert.equal(await dec(ajo, a, await ajo.read.claimableOf([a.account.address])), 335n);
+    assert.equal(await dec(token, a, await token.read.confidentialBalanceOf([a.account.address])), 105n);
+  });
+
+  void it('v2 factory: fresh circle per call, registry, event, size and gas', async function () {
+    const factory = await viem.deployContract('AjoShieldFactory');
+    const publicClient = await viem.getPublicClient();
+    const factoryCode = await publicClient.getCode({ address: factory.address });
+    const factorySize = (factoryCode!.length - 2) / 2;
+    console.log(`    factory deployed size: ${factorySize} B`);
+    assert.ok(factorySize < 24576, 'factory under EIP-170 limit');
+
+    const hash = await factory.write.createCircle([memberAddrs, 100n, 50n, zeroAddress, 120n, 120n]);
+    const receipt = await publicClient.getTransactionReceipt({ hash });
+    console.log(`    factory createCircle gas: ${receipt.gasUsed}`);
+    assert.ok(receipt.gasUsed < 6000000n);
+    const created = receipt.logs
+      .map((log) => {
+        try {
+          return decodeEventLog({ abi: factory.abi, data: log.data, topics: log.topics });
+        } catch {
+          return null;
+        }
+      })
+      .filter((e) => e?.eventName === 'CircleCreated');
+    assert.equal(created.length, 1);
+    const args = created[0]!.args as { id: bigint; ajo: `0x${string}`; token: `0x${string}`; members: string[] };
+    assert.equal(args.id, 0n);
+    assert.equal(args.token, zeroAddress);
+    assert.deepEqual(args.members.map((m) => m.toLowerCase()), memberAddrs.map((m) => m.toLowerCase()));
+
+    assert.equal(await factory.read.circleCount(), 1n);
+    assert.equal(await factory.read.circleAt([0n]), args.ajo);
+    assert.equal(await factory.read.isCircle([args.ajo]), true);
+    assert.equal(await factory.read.isCircle([factory.address]), false);
+
+    // Child is a live, independent AjoShield already in Bonding.
+    const child = await viem.getContractAt('AjoShield', args.ajo);
+    const childCode = await publicClient.getCode({ address: args.ajo });
+    const childSize = (childCode!.length - 2) / 2;
+    console.log(`    AjoShield deployed size: ${childSize} B`);
+    assert.ok(childSize < 24576, 'AjoShield under EIP-170 limit');
+    assert.equal(Number(await child.read.phase()), 1); // Bonding
+    assert.equal(await child.read.memberCount(), 4n);
+    assert.equal(await child.read.roundDuration(), 120n);
+    const bond = await enc(child, a, 50);
+    await child.write.postBond([bond.externalEuint64, bond.inputProof], { account: a.account });
+    assert.equal(await child.read.bondsPosted(), 1n);
+
+    // Second circle gets the next id; a reverting create (zero
+    // duration) registers nothing.
+    await factory.write.createCircle([memberAddrs, 200n, 80n, zeroAddress, ROUND_SECS, BOND_SECS]);
+    assert.equal(await factory.read.circleCount(), 2n);
+    assert.notEqual(await factory.read.circleAt([1n]), args.ajo);
+    await assert.rejects(factory.write.createCircle([memberAddrs, 100n, 50n, zeroAddress, 0n, BOND_SECS]));
+    assert.equal(await factory.read.circleCount(), 2n);
+  });
+
+  void it('v2 HCU guard: >3 missing reverts TooManyAutoFills until pre-filled via autoFill', async function () {
+    const eight = wallets.slice(0, 8);
+    const eightAddrs = eight.map((w) => w.account.address);
+    const ajo = await deploy();
+    await ajo.write.createCircle([eightAddrs, 100n, 50n, zeroAddress, 120n, BOND_SECS]);
+    for (const w of eight) {
+      const bond = await enc(ajo, w, 50);
+      await ajo.write.postBond([bond.externalEuint64, bond.inputProof], { account: w.account });
+    }
+    await submit(ajo, eight[0], 100, 10); // 7 missing
+    await advanceTime(121);
+    // Inline fills capped at 3 for HCU (final-round N=8 + 7 fills
+    // exceeds the 20M HCU tx cap; measured in test-forge).
+    await assert.rejects(ajo.write.settleRound());
+    for (let i = 1; i <= 4; i++) {
+      await ajo.write.autoFill([eight[i].account.address], { account: wallets[8].account }); // true outsider
+    }
+    await ajo.write.settleRound(); // remaining 3 filled inline
+    assert.equal(await ajo.read.roundSettled([0n]), true);
+  });
+
 });

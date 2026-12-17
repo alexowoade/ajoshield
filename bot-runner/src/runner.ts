@@ -9,7 +9,10 @@
  *
  * Real contract flow (contracts/AjoShield.sol, contracts/AjoTestToken.sol):
  *   deploy AjoShield
- *   createCircle(members, contributionTarget, bondTarget, token)
+ *   createCircle(members, contributionTarget, bondTarget, token,
+ *                roundDuration, bondDuration)   [v2; v1 artifact = 4 args,
+ *                detected from the artifact ABI at runtime, see
+ *                buildCreateCircleArgs]
  *   per bot: token.faucetMint(bot, deposit)
  *            token.confidentialTransferAndCall(ajo, encDeposit, proof, 0x)
  *            ajo.postBondFromDeposit()
@@ -34,6 +37,7 @@ import { fileURLToPath } from "node:url";
 import {
   Contract,
   ContractFactory,
+  Interface,
   ZeroAddress,
   type InterfaceAbi,
 } from "ethers";
@@ -89,10 +93,72 @@ export const GAS_LIMITS = {
   postBond: 600_000n,
   submitFromDeposit: 1_200_000n,
   submit: 1_500_000n,
-  settleRound: 6_000_000n,
+  settleRound: 6_000_000n, // v2 post-deadline settle also auto-fills non-submitters in-tx
   withdraw: 1_200_000n,
   reclaimBond: 800_000n,
+  // v2 calls. Unmeasured on chain (no v2 deployment yet): sized with the
+  // same ~2x headroom rule; unused gas is refunded, and each limit keeps
+  // gasLimit*maxFee (2 gwei) <= 0.003 tBNB so bot floors still hold.
+  verifyPotFull: 1_500_000n, // FHE.checkSignatures KMS signature verification
+  expireBonding: 800_000n,
+  grantStandingProof: 600_000n, // one FHE.allow ACL write
+  autoFill: 1_500_000n, // per-member auto-submit FHE ops, if split out of settle
+  createCircleViaFactory: 8_000_000n, // child deploy (up to ~5.07M unoptimized) + createCircle in one tx
 } as const;
+
+/**
+ * Judge-session durations (v2 liveness deadlines). A judge session must
+ * never expire mid-demo: the judge may bond, read the UI, and submit
+ * over minutes, and a stalled demo tab must not auto-fill their round.
+ * 24h for both bonding and each round is far beyond any demo sitting
+ * while still bounding a forgotten circle to a day. Short values
+ * (e.g. 120s) are for explicitly testing auto-fill/expireBonding via
+ * AJO_ROUND_DURATION_SEC / AJO_BOND_DURATION_SEC, never the default.
+ */
+export const DEFAULT_ROUND_DURATION_SEC = 86_400n; // 24h
+export const DEFAULT_BOND_DURATION_SEC = 86_400n; // 24h
+const MAX_DURATION_SEC = 365n * 86_400n;
+
+export function assertDurationSec(value: bigint, label: string): bigint {
+  if (value <= 0n || value > MAX_DURATION_SEC) {
+    throw new Error(`${label} must be 1..${MAX_DURATION_SEC} seconds, got ${value}`);
+  }
+  return value;
+}
+
+/** Parse AJO_ROUND_DURATION_SEC / AJO_BOND_DURATION_SEC style env values. */
+export function parseDurationEnv(name: string, raw: string | undefined, fallback: bigint): bigint {
+  if (raw === undefined || raw === "") return fallback;
+  if (!/^\d+$/.test(raw.trim())) {
+    throw new Error(`${name} must be a positive integer number of seconds, got "${raw}"`);
+  }
+  return assertDurationSec(BigInt(raw.trim()), name);
+}
+
+/** Optional AJO_FACTORY_ADDRESS (public); undefined = direct deploy. */
+export function factoryAddressFromEnv(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const raw = env.AJO_FACTORY_ADDRESS;
+  if (!raw) return undefined;
+  return assertAddress(raw, "AJO_FACTORY_ADDRESS");
+}
+
+export function durationsFromEnv(env: NodeJS.ProcessEnv = process.env): {
+  roundDuration: bigint;
+  bondDuration: bigint;
+} {
+  return {
+    roundDuration: parseDurationEnv(
+      "AJO_ROUND_DURATION_SEC",
+      env.AJO_ROUND_DURATION_SEC,
+      DEFAULT_ROUND_DURATION_SEC,
+    ),
+    bondDuration: parseDurationEnv(
+      "AJO_BOND_DURATION_SEC",
+      env.AJO_BOND_DURATION_SEC,
+      DEFAULT_BOND_DURATION_SEC,
+    ),
+  };
+}
 
 /** Run all, then throw one aggregate error (never orphan siblings). */
 export async function allOrThrow(tasks: Promise<unknown>[]): Promise<void> {
@@ -107,15 +173,11 @@ export async function allOrThrow(tasks: Promise<unknown>[]): Promise<void> {
   }
 }
 
-/** The AjoShield surface the runner calls. Nothing else exists to call. */
+/** The AjoShield surface the runner calls. v2 members are optional:
+ *  present only when the loaded artifact ABI declares them. */
 export interface AjoShieldContract {
-  createCircle(
-    members: string[],
-    contributionTarget: bigint,
-    bondTarget: bigint,
-    token: string,
-    overrides: TxOverrides,
-  ): Promise<QueuedTx>;
+  /** Args built by buildCreateCircleArgs from the artifact ABI. */
+  createCircle(...args: unknown[]): Promise<QueuedTx>;
   postBond(handle: string, inputProof: string, overrides: TxOverrides): Promise<QueuedTx>;
   postBondFromDeposit(overrides: TxOverrides): Promise<QueuedTx>;
   submit(
@@ -129,6 +191,118 @@ export interface AjoShieldContract {
   settleRound(overrides: TxOverrides): Promise<QueuedTx>;
   withdraw(handle: string, inputProof: string, overrides: TxOverrides): Promise<QueuedTx>;
   reclaimBond(overrides: TxOverrides): Promise<QueuedTx>;
+  // ---- v2 (absent on a v1 artifact; callers must feature-check) ----
+  verifyPotFull?(
+    round: bigint,
+    abiEncodedClearValues: string,
+    decryptionProof: string,
+    overrides: TxOverrides,
+  ): Promise<QueuedTx>;
+  expireBonding?(overrides: TxOverrides): Promise<QueuedTx>;
+  grantStandingProof?(verifier: string, overrides: TxOverrides): Promise<QueuedTx>;
+  /** Split auto-fill, if the contract exposes it (member arg optional). */
+  autoFill?(...args: unknown[]): Promise<QueuedTx>;
+  potFullVerified?(round: bigint): Promise<boolean>;
+  potFullOutcome?(round: bigint): Promise<boolean>;
+  bondDeadline?(): Promise<bigint>;
+  roundDeadline?(): Promise<bigint>;
+  cleanStandingOf?(member: string): Promise<string>;
+}
+
+export interface AbiInput {
+  name?: string;
+  type?: string;
+}
+
+interface AbiFragment {
+  type?: string;
+  name?: string;
+  inputs?: AbiInput[];
+}
+
+/** Inputs of one function in an artifact ABI, or null if absent. */
+export function ajoFunctionInputs(abi: InterfaceAbi, fn: string): AbiInput[] | null {
+  const frag = (abi as AbiFragment[]).find((x) => x.type === "function" && x.name === fn);
+  return frag ? (frag.inputs ?? []) : null;
+}
+
+export interface AjoCapabilities {
+  createCircleInputs: AbiInput[] | null;
+  hasVerifyPotFull: boolean;
+  hasExpireBonding: boolean;
+  hasGrantStandingProof: boolean;
+  hasAutoFill: boolean;
+  hasCleanStanding: boolean;
+  hasDeadlines: boolean;
+}
+
+export function ajoCapabilities(abi: InterfaceAbi): AjoCapabilities {
+  const has = (fn: string) => ajoFunctionInputs(abi, fn) !== null;
+  return {
+    createCircleInputs: ajoFunctionInputs(abi, "createCircle"),
+    hasVerifyPotFull: has("verifyPotFull"),
+    hasExpireBonding: has("expireBonding"),
+    hasGrantStandingProof: has("grantStandingProof"),
+    hasAutoFill: has("autoFill"),
+    hasCleanStanding: has("cleanStandingOf") && has("grantStandingProof"),
+    hasDeadlines: has("bondDeadline") && has("roundDeadline"),
+  };
+}
+
+export interface CreateCircleValues {
+  members: string[];
+  contributionTarget: bigint;
+  bondTarget: bigint;
+  token: string;
+  roundDuration: bigint;
+  bondDuration: bigint;
+}
+
+/**
+ * Build createCircle args from the artifact ABI, by input name/type,
+ * so v1 (4 args), v2 spec order (durations last) and a reordered v2
+ * signature all encode correctly. With no ABI inputs supplied, assume
+ * the v2 spec order. Unknown inputs throw: guessing an argument order
+ * for a live deployment is how funds get locked in a wrong circle.
+ */
+export function buildCreateCircleArgs(
+  inputs: readonly AbiInput[] | null | undefined,
+  v: CreateCircleValues,
+): unknown[] {
+  if (!inputs) {
+    return [v.members, v.contributionTarget, v.bondTarget, v.token, v.roundDuration, v.bondDuration];
+  }
+  const args: unknown[] = [];
+  let sawMembers = false;
+  let sawToken = false;
+  for (const input of inputs) {
+    const name = (input.name ?? "").toLowerCase();
+    const type = input.type ?? "";
+    if (type === "address[]") {
+      args.push(v.members);
+      sawMembers = true;
+    } else if (type === "address") {
+      args.push(v.token);
+      sawToken = true;
+    } else if (/^uint\d*$/.test(type) && name.includes("round") && name.includes("duration")) {
+      args.push(v.roundDuration);
+    } else if (/^uint\d*$/.test(type) && name.includes("bond") && name.includes("duration")) {
+      args.push(v.bondDuration);
+    } else if (/^uint\d*$/.test(type) && name.includes("contribution")) {
+      args.push(v.contributionTarget);
+    } else if (/^uint\d*$/.test(type) && name.includes("bond")) {
+      args.push(v.bondTarget);
+    } else {
+      throw new Error(
+        `createCircle ABI input "${input.name ?? "?"}:${type}" is not recognised; ` +
+          `update buildCreateCircleArgs for the new signature before deploying`,
+      );
+    }
+  }
+  if (!sawMembers || !sawToken) {
+    throw new Error("createCircle ABI must take members (address[]) and token (address)");
+  }
+  return args;
 }
 
 /** The AjoTestToken surface the runner calls. */
@@ -148,12 +322,46 @@ export interface ContractConnector {
   connectAjo(address: string, signer: QueueSigner): AjoShieldContract;
   connectToken(address: string, signer: QueueSigner): AjoTokenContract;
   deployAjo(signer: QueueSigner, overrides: TxOverrides): Promise<{ address: string; tx: QueuedTx }>;
+  /**
+   * Optional AjoShieldFactory.createCircle(...same args): deploys the
+   * child and creates the circle in one tx. ajoAddress may be "" when
+   * it must be parsed from the receipt's CircleCreated event (ethers
+   * path); the runner does that parse when factoryAbi is supplied.
+   */
+  createCircleViaFactory?(
+    factoryAddress: string,
+    signer: QueueSigner,
+    args: unknown[],
+    overrides: TxOverrides,
+  ): Promise<{ ajoAddress: string; tx: QueuedTx }>;
+}
+
+/** Parse factory CircleCreated(id, ajo, token, members) from a receipt. */
+export function parseFactoryCircleCreated(
+  factoryAbi: InterfaceAbi,
+  factoryAddress: string,
+  receipt: { logs?: readonly { address: string; topics: readonly string[]; data: string }[] },
+): string {
+  const iface = new Interface(factoryAbi);
+  for (const log of receipt.logs ?? []) {
+    if (log.address.toLowerCase() !== factoryAddress.toLowerCase()) continue;
+    try {
+      const parsed = iface.parseLog({ topics: [...log.topics], data: log.data });
+      if (parsed?.name === "CircleCreated") return assertAddress(String(parsed.args.ajo), "factory ajo");
+    } catch {
+      /* not a factory event we know; keep scanning */
+    }
+  }
+  throw new Error("factory receipt has no CircleCreated event; circle address unknown");
 }
 
 export interface AjoArtifacts {
   ajoAbi: InterfaceAbi;
   ajoBytecode: string;
   tokenAbi: InterfaceAbi;
+  /** Present only if contracts/AjoShieldFactory.sol has been compiled. */
+  factoryAbi?: InterfaceAbi;
+  factoryBytecode?: string;
 }
 
 const REQUIRED_AJO_FNS = [
@@ -224,7 +432,22 @@ export async function loadArtifacts(
         `Fresh deploys will cost ~5.07M gas instead of ~2.55M. Run "npm run compile" in the repo root (optimizer now on) before live sessions.`,
     );
   }
-  return { ajoAbi: ajo.abi, ajoBytecode: ajo.bytecode, tokenAbi: token.abi };
+  // Optional v2 factory artifact: absence is normal, never an error.
+  let factory: { factoryAbi: InterfaceAbi; factoryBytecode: string } | undefined;
+  try {
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+    const raw = await fs.readFile(
+      path.join(root, "artifacts", "contracts", "AjoShieldFactory.sol", "AjoShieldFactory.json"),
+      "utf8",
+    );
+    const parsed = JSON.parse(raw) as { abi: InterfaceAbi; bytecode: string };
+    if (parsed.bytecode && parsed.bytecode !== "0x") {
+      factory = { factoryAbi: parsed.abi, factoryBytecode: parsed.bytecode };
+    }
+  } catch {
+    factory = undefined;
+  }
+  return { ajoAbi: ajo.abi, ajoBytecode: ajo.bytecode, tokenAbi: token.abi, ...factory };
 }
 
 /** Default connector backed by ethers and the loaded artifacts. */
@@ -255,7 +478,33 @@ export function ethersConnector(artifacts: AjoArtifacts): ContractConnector {
       if (!tx) throw new Error("deployment transaction missing");
       return { address: await contract.getAddress(), tx: tx as unknown as QueuedTx };
     },
+    async createCircleViaFactory(factoryAddress, signer, args, overrides) {
+      if (!artifacts.factoryAbi) {
+        throw new Error("AjoShieldFactory artifact missing; recompile contracts first");
+      }
+      const factory = new Contract(factoryAddress, artifacts.factoryAbi, signer as never);
+      const tx = await factory.createCircle(...args, overrides);
+      // Address comes from the CircleCreated receipt log, parsed by the
+      // runner after the queue confirms (never from a staticCall race).
+      return { ajoAddress: "", tx: tx as unknown as QueuedTx };
+    },
   };
+}
+
+/** Read non-submitters + round deadline from a v2 AjoShield (view calls). */
+export async function readMissingMembers(contract: {
+  memberCount(): Promise<bigint>;
+  members(i: bigint): Promise<string>;
+  submittedThisRound(m: string): Promise<boolean>;
+  roundDeadline(): Promise<bigint>;
+}): Promise<{ missing: string[]; roundDeadline: bigint }> {
+  const n = Number(await contract.memberCount());
+  const missing: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const m = await contract.members(BigInt(i));
+    if (!(await contract.submittedThisRound(m))) missing.push(m);
+  }
+  return { missing, roundDeadline: await contract.roundDeadline() };
 }
 
 export interface JudgeSession {
@@ -267,6 +516,12 @@ export interface JudgeSession {
   bondTarget: bigint;
   /** What each bot fauceted and deposited (bond + full-cycle contributions). */
   depositPerBot: bigint;
+  /** v2 durations passed to createCircle (seconds). */
+  roundDuration: bigint;
+  bondDuration: bigint;
+  /** On-chain deadlines (unix seconds) when the ABI/reader exposes them. */
+  bondDeadline?: bigint;
+  roundDeadline?: bigint;
 }
 
 export interface AjoBotRunnerOptions {
@@ -280,6 +535,37 @@ export interface AjoBotRunnerOptions {
   now?: () => number;
   /** Fee overrides merged into every tx. Default BSC_TESTNET_GAS. */
   gas?: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint };
+  /**
+   * Artifact ABI of the AjoShield being deployed. Drives createCircle
+   * arg building and v2 feature checks. Omit only in tests that assert
+   * the assumed v2 spec order; production call sites must pass it, or a
+   * v1 deployment would be called with 6 args and revert.
+   */
+  ajoAbi?: InterfaceAbi;
+  /** Default v2 durations for judge sessions (see DEFAULT_*_SEC). */
+  roundDuration?: bigint;
+  bondDuration?: bigint;
+  /** Optional on-chain deadline reader for session responses. */
+  deadlineReader?: (
+    ajoAddress: string,
+  ) => Promise<{ bondDeadline?: bigint; roundDeadline?: bigint }>;
+  /**
+   * Optional reader of members who have not submitted this round plus
+   * the round deadline. settleRound uses it to pre-fill via autoFill()
+   * when more than MAX_SETTLE_AUTO_FILLS (3) are missing, since the
+   * contract reverts TooManyAutoFills instead of exceeding HCU caps.
+   */
+  missingMembersReader?: (
+    ajoAddress: string,
+  ) => Promise<{ missing: string[]; roundDeadline?: bigint }>;
+  /**
+   * Optional deployed AjoShieldFactory: sessions then deploy+create in
+   * one factory tx (registry + CircleCreated) instead of two txs.
+   * Requires factoryAbi (receipt parse) and a connector that implements
+   * createCircleViaFactory. Unset = direct deploy, the proven path.
+   */
+  factoryAddress?: string;
+  factoryAbi?: InterfaceAbi;
 }
 
 export class AjoBotRunner {
@@ -290,6 +576,13 @@ export class AjoBotRunner {
   private readonly sessionRateLimit: { maxPerWindow: number; windowMs: number };
   private readonly now: () => number;
   private readonly gas: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint };
+  private readonly ajoAbi?: InterfaceAbi;
+  private readonly defaultRoundDuration: bigint;
+  private readonly defaultBondDuration: bigint;
+  private readonly deadlineReader?: AjoBotRunnerOptions["deadlineReader"];
+  private readonly missingMembersReader?: AjoBotRunnerOptions["missingMembersReader"];
+  private readonly factoryAddress?: string;
+  private readonly factoryAbi?: InterfaceAbi;
   private sessionStarts: number[] = [];
 
   private ov(nonce: number, gasLimit: bigint): TxOverrides {
@@ -310,6 +603,24 @@ export class AjoBotRunner {
     };
     this.now = options.now ?? Date.now;
     this.gas = options.gas ?? { ...BSC_TESTNET_GAS };
+    this.ajoAbi = options.ajoAbi;
+    this.defaultRoundDuration = assertDurationSec(
+      options.roundDuration ?? DEFAULT_ROUND_DURATION_SEC,
+      "roundDuration",
+    );
+    this.defaultBondDuration = assertDurationSec(
+      options.bondDuration ?? DEFAULT_BOND_DURATION_SEC,
+      "bondDuration",
+    );
+    this.deadlineReader = options.deadlineReader;
+    this.missingMembersReader = options.missingMembersReader;
+    this.factoryAddress = options.factoryAddress
+      ? assertAddress(options.factoryAddress, "factoryAddress")
+      : undefined;
+    this.factoryAbi = options.factoryAbi;
+    if (this.factoryAddress && !this.factoryAbi) {
+      throw new Error("factoryAddress requires factoryAbi to parse CircleCreated");
+    }
     const addrs = new Set(this.bots.map((b) => b.address.toLowerCase()));
     if (addrs.size !== 3) throw new Error("the 3 bots must have distinct addresses");
   }
@@ -330,6 +641,9 @@ export class AjoBotRunner {
     bondTarget?: bigint;
     /** Defaults to bond + contribution * 4 (bond plus a full 4-round cycle). */
     depositPerBot?: bigint;
+    /** v2 durations (seconds); default 24h each, see DEFAULT_*_SEC. */
+    roundDuration?: bigint;
+    bondDuration?: bigint;
   }): Promise<JudgeSession> {
     const judgeAddress = assertAddress(params.judgeAddress, "judgeAddress");
     if (this.botAddresses.some((a) => a.toLowerCase() === judgeAddress.toLowerCase())) {
@@ -344,6 +658,14 @@ export class AjoBotRunner {
     }
     const depositPerBot = params.depositPerBot ?? bondTarget + contributionTarget * 4n;
     assertUint64(depositPerBot, "depositPerBot");
+    const roundDuration = assertDurationSec(
+      params.roundDuration ?? this.defaultRoundDuration,
+      "roundDuration",
+    );
+    const bondDuration = assertDurationSec(
+      params.bondDuration ?? this.defaultBondDuration,
+      "bondDuration",
+    );
     if (this.tokenAddress === ZeroAddress) {
       throw new Error(
         "createJudgeSession needs a token address for the deposit path; " +
@@ -352,22 +674,68 @@ export class AjoBotRunner {
     }
     this.checkSessionRateCap();
 
-    // 1. Fresh deployment per judge, sent through bot1's queue so its
-    //    nonce stays serialized against every other session.
-    let ajoAddress = "";
-    await this.bots[0].enqueue("deploy fresh AjoShield", async (signer, nonce) => {
-      const deployed = await this.connector.deployAjo(signer, this.ov(nonce, GAS_LIMITS.deployAjo));
-      ajoAddress = deployed.address;
-      return deployed.tx;
-    });
-    ajoAddress = assertAddress(ajoAddress, "deployed AjoShield address");
-
-    // 2. Create the circle: judge first, then the three bots.
+    // 1+2. Fresh circle per judge, sent through bot1's queue so its
+    //    nonce stays serialized. Either direct deploy + createCircle,
+    //    or one AjoShieldFactory.createCircle tx when configured.
+    //    Args are built from the artifact ABI (v1 4-arg vs v2
+    //    durations, any order; factory mirrors the child signature).
     const members = [judgeAddress, ...this.botAddresses];
-    await this.bots[0].enqueue("createCircle", async (signer, nonce) => {
-      const ajo = this.connector.connectAjo(ajoAddress, signer);
-      return ajo.createCircle(members, contributionTarget, bondTarget, this.tokenAddress, this.ov(nonce, GAS_LIMITS.createCircle));
-    });
+    const createArgs = buildCreateCircleArgs(
+      this.ajoAbi ? ajoFunctionInputs(this.ajoAbi, "createCircle") : undefined,
+      {
+        members,
+        contributionTarget,
+        bondTarget,
+        token: this.tokenAddress,
+        roundDuration,
+        bondDuration,
+      },
+    );
+    let ajoAddress = "";
+    if (this.factoryAddress) {
+      if (!this.connector.createCircleViaFactory) {
+        throw new Error("factoryAddress set but connector has no createCircleViaFactory");
+      }
+      const factoryAddress = this.factoryAddress;
+      const receipt = await this.bots[0].enqueue("factory createCircle", async (signer, nonce) => {
+        const created = await this.connector.createCircleViaFactory!(
+          factoryAddress,
+          signer,
+          createArgs,
+          this.ov(nonce, GAS_LIMITS.createCircleViaFactory),
+        );
+        ajoAddress = created.ajoAddress;
+        return created.tx;
+      });
+      if (!ajoAddress) {
+        ajoAddress = parseFactoryCircleCreated(this.factoryAbi!, factoryAddress, receipt);
+      }
+    } else {
+      await this.bots[0].enqueue("deploy fresh AjoShield", async (signer, nonce) => {
+        const deployed = await this.connector.deployAjo(signer, this.ov(nonce, GAS_LIMITS.deployAjo));
+        ajoAddress = deployed.address;
+        return deployed.tx;
+      });
+      ajoAddress = assertAddress(ajoAddress, "deployed AjoShield address");
+      await this.bots[0].enqueue("createCircle", async (signer, nonce) => {
+        const ajo = this.connector.connectAjo(ajoAddress, signer);
+        return ajo.createCircle(...createArgs, this.ov(nonce, GAS_LIMITS.createCircle));
+      });
+    }
+    ajoAddress = assertAddress(ajoAddress, "circle AjoShield address");
+
+    // Deadlines for the session response. A read failure must not strand
+    // a created circle before the bots bond: warn and continue.
+    let deadlines: { bondDeadline?: bigint; roundDeadline?: bigint } = {};
+    if (this.deadlineReader) {
+      try {
+        deadlines = await this.deadlineReader(ajoAddress);
+      } catch (err) {
+        console.warn(
+          `[warn] deadline read failed for ${ajoAddress}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
 
     // 3. Bots bond in parallel; each bot's own steps stay ordered by
     //    its queue. Encryption binds to (token, bot) for the deposit.
@@ -406,6 +774,9 @@ export class AjoBotRunner {
       contributionTarget,
       bondTarget,
       depositPerBot,
+      roundDuration,
+      bondDuration,
+      ...deadlines,
     };
   }
 
@@ -432,13 +803,144 @@ export class AjoBotRunner {
     );
   }
 
-  /** Settle the current round. Anyone may call; bot1 does it here. */
-  async settleRound(ajoAddress: string) {
+  /**
+   * Settle the current round. Anyone may call; bot1 does it here.
+   * v2: after roundDeadline this auto-fills non-submitters in the same
+   * tx (RoundAutoFilled); before the deadline with submissions missing
+   * it reverts on-chain, exactly as v1 RoundNotReady did.
+   */
+  async settleRound(ajoAddress: string): Promise<{ txHash: string }> {
     const ajo = assertAddress(ajoAddress, "ajoAddress");
+    // HCU guard: contract in-tx auto-fills at most 3 missing members
+    // (MAX_SETTLE_AUTO_FILLS); pre-fill the excess one tx each after
+    // the deadline so settle cannot revert TooManyAutoFills.
+    if (this.missingMembersReader) {
+      const { missing, roundDeadline } = await this.missingMembersReader(ajo);
+      const pastDeadline =
+        roundDeadline !== undefined && BigInt(Math.floor(this.now() / 1000)) >= roundDeadline;
+      if (pastDeadline && missing.length > 3) {
+        for (const member of missing.slice(0, missing.length - 3)) {
+          await this.autoFill(ajo, member);
+        }
+      }
+    }
+    let txHash = "";
     await this.bots[0].enqueue("settleRound", async (signer, nonce) => {
       const contract = this.connector.connectAjo(ajo, signer);
-      return contract.settleRound(this.ov(nonce, GAS_LIMITS.settleRound));
+      const tx = await contract.settleRound(this.ov(nonce, GAS_LIMITS.settleRound));
+      txHash = tx.hash;
+      return tx;
     });
+    return { txHash };
+  }
+
+  private requireV2(fn: string): void {
+    if (this.ajoAbi && ajoFunctionInputs(this.ajoAbi, fn) === null) {
+      throw new Error(
+        `${fn}() is not in the loaded AjoShield artifact ABI (v1 contract?); ` +
+          `recompile the v2 contract and restart before calling it`,
+      );
+    }
+  }
+
+  /**
+   * Anchor a public potFull decryption on-chain (v2). Anyone may call;
+   * bot1 pays. Idempotent handling lives with the caller: check
+   * potFullVerified(round) first (contract may also no-op/revert on a
+   * repeat, per its implementation).
+   */
+  async verifyPotFull(
+    ajoAddress: string,
+    round: bigint,
+    pub: { abiEncodedClearValues: string; decryptionProof: string },
+  ): Promise<{ txHash: string }> {
+    const ajo = assertAddress(ajoAddress, "ajoAddress");
+    if (round < 0n) throw new Error(`round must be non-negative, got ${round}`);
+    this.requireV2("verifyPotFull");
+    let txHash = "";
+    await this.bots[0].enqueue("verifyPotFull", async (signer, nonce) => {
+      const contract = this.connector.connectAjo(ajo, signer);
+      if (!contract.verifyPotFull) throw new Error("verifyPotFull missing on connected contract");
+      const tx = await contract.verifyPotFull(
+        round,
+        pub.abiEncodedClearValues,
+        pub.decryptionProof,
+        this.ov(nonce, GAS_LIMITS.verifyPotFull),
+      );
+      txHash = tx.hash;
+      return tx;
+    });
+    return { txHash };
+  }
+
+  /** v2 bonding expiry: anyone may call after bondDeadline. Bot1 does. */
+  async expireBonding(ajoAddress: string): Promise<{ txHash: string }> {
+    const ajo = assertAddress(ajoAddress, "ajoAddress");
+    this.requireV2("expireBonding");
+    let txHash = "";
+    await this.bots[0].enqueue("expireBonding", async (signer, nonce) => {
+      const contract = this.connector.connectAjo(ajo, signer);
+      if (!contract.expireBonding) throw new Error("expireBonding missing on connected contract");
+      const tx = await contract.expireBonding(this.ov(nonce, GAS_LIMITS.expireBonding));
+      txHash = tx.hash;
+      return tx;
+    });
+    return { txHash };
+  }
+
+  /**
+   * v2 split auto-fill for one member, only if the contract exposes
+   * autoFill (settleRound may instead auto-fill in-tx; then this
+   * throws a clear not-in-ABI error rather than sending a bad tx).
+   */
+  async autoFill(ajoAddress: string, member: string): Promise<{ txHash: string }> {
+    const ajo = assertAddress(ajoAddress, "ajoAddress");
+    const memberAddr = assertAddress(member, "member");
+    this.requireV2("autoFill");
+    const inputs = this.ajoAbi ? ajoFunctionInputs(this.ajoAbi, "autoFill") : null;
+    let txHash = "";
+    await this.bots[0].enqueue("autoFill", async (signer, nonce) => {
+      const contract = this.connector.connectAjo(ajo, signer);
+      if (!contract.autoFill) throw new Error("autoFill missing on connected contract");
+      const tx =
+        inputs && inputs.length === 0
+          ? await contract.autoFill(this.ov(nonce, GAS_LIMITS.autoFill))
+          : await contract.autoFill(memberAddr, this.ov(nonce, GAS_LIMITS.autoFill));
+      txHash = tx.hash;
+      return tx;
+    });
+    return { txHash };
+  }
+
+  /**
+   * A bot grants a verifier permanent read of its own cleanStanding
+   * boolean (v2, phase Complete). Only the member themself can grant,
+   * so this runs on that bot's queue. Granting is irrevocable in this
+   * ACL model and reveals exactly one bit.
+   */
+  async botGrantStandingProof(
+    ajoAddress: string,
+    botIndex: 0 | 1 | 2,
+    verifier: string,
+  ): Promise<{ txHash: string }> {
+    const ajo = assertAddress(ajoAddress, "ajoAddress");
+    const verifierAddr = assertAddress(verifier, "verifier");
+    if (verifierAddr === ZeroAddress) throw new Error("verifier must not be the zero address");
+    this.requireV2("grantStandingProof");
+    let txHash = "";
+    await this.bots[botIndex].enqueue("grantStandingProof", async (signer, nonce) => {
+      const contract = this.connector.connectAjo(ajo, signer);
+      if (!contract.grantStandingProof) {
+        throw new Error("grantStandingProof missing on connected contract");
+      }
+      const tx = await contract.grantStandingProof(
+        verifierAddr,
+        this.ov(nonce, GAS_LIMITS.grantStandingProof),
+      );
+      txHash = tx.hash;
+      return tx;
+    });
+    return { txHash };
   }
 
   /** Direct ledger path: bots post encrypted bonds without a token. */
@@ -543,6 +1045,20 @@ async function main(): Promise<void> {
   if (process.argv.includes("--check")) {
     console.log("AjoShield ABI functions:", REQUIRED_AJO_FNS.join(", "));
     console.log("AjoTestToken ABI functions:", REQUIRED_TOKEN_FNS.join(", "));
+    const caps = ajoCapabilities(artifacts.ajoAbi);
+    console.log(
+      "v2 capabilities:",
+      JSON.stringify({
+        createCircleArgs: caps.createCircleInputs?.length ?? null,
+        verifyPotFull: caps.hasVerifyPotFull,
+        expireBonding: caps.hasExpireBonding,
+        cleanStanding: caps.hasCleanStanding,
+        deadlines: caps.hasDeadlines,
+        autoFill: caps.hasAutoFill,
+        factoryArtifact: Boolean(artifacts.factoryAbi),
+      }),
+    );
+    console.log("Judge-session durations (sec):", durationsFromEnv());
     console.log("Artifacts OK. No keystores unlocked, nothing sent.");
     return;
   }
@@ -582,6 +1098,10 @@ async function main(): Promise<void> {
     tokenAddress,
     fhe,
     connector: ethersConnector(artifacts),
+    ajoAbi: artifacts.ajoAbi,
+    ...durationsFromEnv(),
+    factoryAddress: factoryAddressFromEnv(),
+    factoryAbi: artifacts.factoryAbi,
   });
   console.log("AjoBotRunner ready for judge sessions.", { bots: runner.botAddresses });
   // HTTP service lives in server.ts (npm run server): keystores unlock

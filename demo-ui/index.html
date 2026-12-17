@@ -22,18 +22,18 @@
     <p class="pain">Every month, millions of people pool money with people they trust and take turns receiving the pot. But in a normal circle, everyone sees who is desperate. Ask to take the pot early and the whole group learns your business.</p>
     <p class="pain">AjoShield seals that moment. You bid the discount you accept to take the pot now. The highest bid wins, the discount is shared back, and <strong>losing bids stay sealed forever</strong>. Nobody learns who needed money urgently, or how urgently.</p>
     <p class="memorable">Same circle, same private need.</p>
-    <p class="honest-note">Honest status: contracts are deployed and exact_match-verified on BSC Testnet (chain 97), and a full live Round 0 passed 17 Dec 2026 (session 0xC31B974439e9f47BC14061Cf11Af827Fd6e44feb, settle 5.3s, public decrypt potFull=true). This page itself is still a walletless demo you can click through now; browser Live Mode signing is not wired into this page yet, so clicks here are not live chain results.</p>
+    <p class="honest-note">Honest status: v2 contracts are deployed and exact_match-verified on BSC Testnet (chain 97), and a full live v2 Round 0 passed 17 Dec 2026 through the factory (session 0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A, settle 7.6s, public decrypt potFull=true, on-chain verifyPotFull anchored). This page itself is still a walletless demo you can click through now; browser Live Mode needs a hosted bot API and is not proven from this page yet, so clicks here are not live chain results.</p>
   </section>
 
   <section class="panel" id="live-touch">
     <h2><span>Try the flow</span> <span class="tag" data-testid="status-badge" data-badge>demo skeleton</span> <span class="tag tag-guest" id="guestTag" data-testid="status-badge" data-badge>Guest Member #4 · 0xDemo…0004</span></h2>
     <p>No wallet needed. You are <strong>Guest Member #4</strong> in a fresh demo circle with three bots, clean Round 0. Click through in under a minute. Connecting a wallet is an optional upgrade for the live version later; it never blocks this demo.</p>
-    <p class="small" id="walletStatus">Wallet: not connected, and not required for the demo. Live mode is not wired until the 21 Dec deployment and 22 Dec SDK check.</p>
+    <p class="small" id="walletStatus">Wallet: not connected, and not required for the demo. Live mode needs a hosted bot API (?api=...) and a browser load test; contracts and SDK are live on chain 97.</p>
 
     <div class="mode-row" role="group" aria-label="Mode">
       <button id="modeDemoBtn" class="btn btn-mode is-on" type="button" aria-pressed="true">Demo mode</button>
       <button id="modeLiveBtn" class="btn btn-mode" type="button" aria-pressed="false">Live BSC Testnet</button>
-      <span class="hint" id="modeHint">Live signing arrives after 21 Dec deploy + 22 Dec SDK wiring.</span>
+      <span class="hint" id="modeHint">Live signing needs ?api=https://&lt;bot-runner-url&gt; plus MetaMask on chain 97.</span>
     </div>
 
     <ol class="steps" id="steps">
@@ -46,7 +46,7 @@
       <li data-step="settle"><span class="step-dot">4</span><div><strong>Settle round</strong><p>One encrypted settlement. Every member's claimable balance updates; only the winner's jumps. Outsiders see only <code>roundSettled</code> and the public pot-full proof. <strong>The winner is never revealed.</strong></p><button id="settleBtn" class="btn" type="button" disabled data-testid="action-settle-round">Settle round (demo)</button> <span class="hint" id="settleHint">Submit bid first</span></div></li>
       <li data-step="decrypt"><span class="step-dot">5</span><div><strong>Decrypt my payout, then replay</strong><p>Only you can decrypt your own claimable balance. That, and only that, tells you whether you took the pot. Then reset and try a higher or lower urgency bid.</p><button id="decryptBtn" class="btn" type="button" disabled data-testid="action-decrypt-own">Decrypt my payout (demo)</button> <span class="hint" id="decryptHint">Settle round first</span> <button id="resetBtn" class="btn btn-ghost" type="button" disabled data-testid="action-reset-demo">Reset demo circle</button> <span class="hint" id="resetHint">Finish a round first</span></div></li>
     </ol>
-    <p class="caption">Interactive simulation mirroring AjoShield.sol state transitions and ACL rules; switch to Live BSC Testnet to sign real FHE transactions once deployment and SDK wiring land.</p>
+    <p class="caption">Interactive simulation mirroring AjoShield.sol state transitions and ACL rules; switch to Live BSC Testnet with a hosted bot API to sign real FHE transactions.</p>
     <p class="log" id="flowLog" aria-live="polite" data-testid="status-bar">Idle — Guest Member #4 ready. Step 1 is clickable now, no wallet, no tBNB, no setup.</p>
   </section>
 
@@ -67,10 +67,27 @@
 
     <article class="panel" data-testid="settlement-panel">
       <h2><span>Public proof: pot full</span> <span class="tag" data-testid="status-badge" data-badge>demo</span></h2>
-      <p>One thing is public by design: proof the pot filled, via <code>makePubliclyDecryptable</code> and on-chain signature check. Amounts and winner stay sealed.</p>
+      <p>One thing is public by design: proof the pot filled, via <code>makePubliclyDecryptable</code> and relayer public decryption, then anchored on-chain by <code>verifyPotFull</code> / <code>FHE.checkSignatures</code> (proven live on v2, tx 0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b). Amounts and winner stay sealed.</p>
       <p class="log" id="potLog" data-testid="status-bar">Idle — no round settled yet in this demo session. 0 of 4 sealed entries.</p>
       <p class="small" data-testid="settlement-winner-status">Winner status: SEALED (encrypted) — never revealed, in demo or live.</p>
     </article>
+  </section>
+
+
+  <section class="panel" data-testid="xray-panel">
+    <h2><span>BscScan X-Ray vs Member View</span> <span class="tag" data-testid="status-badge" data-badge>live v2 proof</span> <span class="tag" data-testid="status-badge" data-badge>3 smokes pending</span></h2>
+    <p>Same live circle, two views. Left is everything an outsider gets from BscScan and public handles. Right is what only the member can decrypt. Built from the real v2 factory live proof of 17 Dec 2026; still-pending items are labelled pending, not shown as live.</p>
+    <div class="xray">
+      <article class="xray-col" data-testid="xray-public">
+        <h3>BscScan X-Ray (public)</h3>
+        <ul class="xray-list" id="xrayPublic"></ul>
+      </article>
+      <article class="xray-col" data-testid="xray-member">
+        <h3>Member View (only you)</h3>
+        <ul class="xray-list" id="xrayMember"></ul>
+      </article>
+    </div>
+    <p class="small">Walletless demo above stays the default. This panel sends no transaction and needs no wallet; it displays recorded live v2 proof (factory registry and on-chain <code>verifyPotFull</code> included) and labels what is still owed: liveness auto-fill / bonding-expiry smoke, cleanStanding after a completed cycle, and a canonical cUSDCMock test circle (cUSDCMock support implemented, live test pending; no badge claimed).</p>
   </section>
 
   <section class="panel">
@@ -113,9 +130,11 @@
     <h2>Proof, not promises</h2>
     <ul>
       <li>Code: <a href="https://github.com/alexowoade/ajoshield">github.com/alexowoade/ajoshield</a></li>
-      <li>Contract tests 8/8 and bot-runner tests 16/16, including ACL denial with raw storage handles and a zero-dust conservation invariant (2,000 minted = 2,000 in wallets, exact base unit).</li>
+      <li>72/72 tests: Hardhat 17/17, Foundry HCU 9/9, bot-runner 43/43, demo e2e 3/3, including ACL denial with raw storage handles and a zero-dust conservation invariant (exact base unit).</li>
       <li>Settlement HCU measured under caps for 4, 6, and 8 members; live BSC testnet caps to confirm at the 22 Dec Zama workshop.</li>
-      <li>Deployment: BSC Testnet chain 97, AjoShield 0x646B80b47483548e2EF4A3254a1257D70A0061A8, Sourcify exact_match. Live Round 0 session 0xC31B974439e9f47BC14061Cf11Af827Fd6e44feb settled 17 Dec 2026, winner sealed.</li>
+      <li>Deployment v2: BSC Testnet chain 97 block 149081032, token 0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B, AjoShield 0x54866Afac9034Cf49a493f9a92C9818F34307De8, factory 0x467453E2B7193A0eb0537477F1C7899C83E58c88, all Sourcify exact_match. Live factory session 0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A settled Round 0 17 Dec 2026, winner sealed. (v1 session 0xC31B974439e9f47BC14061Cf11Af827Fd6e44feb also settled 17 Dec.)</li>
+      <li>User decryption proven live on v2 17 Dec 2026: own claimable 0, own bond 50; peer, mid-cycle dividend, and raw slot-13 bid handle ACL DENIED. On-chain verifyPotFull tx 0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b, outcome true.</li>
+      <li>Still pending live, not claimed: liveness auto-fill / bonding-expiry smoke, cleanStanding after a completed cycle, canonical cUSDCMock test circle, browser Live Mode load test + bot API hosting.</li>
     </ul>
   </section>
 </main>

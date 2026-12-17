@@ -2,9 +2,16 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { BotTxQueue, type QueueSigner, type QueuedTx } from "../src/botQueue.js";
 import { MockFheAdapter } from "../src/fheAdapter.js";
+import { Interface } from "ethers";
 import {
   AjoBotRunner,
+  DEFAULT_BOND_DURATION_SEC,
+  DEFAULT_ROUND_DURATION_SEC,
+  GAS_LIMITS,
+  buildCreateCircleArgs,
   loadArtifacts,
+  parseDurationEnv,
+  parseFactoryCircleCreated,
   type AjoShieldContract,
   type AjoTokenContract,
   type ContractConnector,
@@ -51,6 +58,10 @@ function recordingConnector(calls: RecordedCall[]): ContractConnector {
         settleRound: record("settleRound"),
         withdraw: record("withdraw"),
         reclaimBond: record("reclaimBond"),
+        verifyPotFull: record("verifyPotFull"),
+        expireBonding: record("expireBonding"),
+        grantStandingProof: record("grantStandingProof"),
+        autoFill: record("autoFill"),
       } as unknown as AjoShieldContract;
     },
     connectToken(address, signer) {
@@ -70,8 +81,40 @@ function recordingConnector(calls: RecordedCall[]): ContractConnector {
       });
       return { address: FRESH_AJO, tx: tx("deploy") };
     },
+    async createCircleViaFactory(factoryAddress, signer, args, overrides) {
+      calls.push({
+        contract: "deploy",
+        address: factoryAddress,
+        from: signer.address,
+        method: "factoryCreateCircle",
+        args: [...args, overrides],
+      });
+      const iface = new Interface(FACTORY_ABI);
+      const log = iface.encodeEventLog(iface.getEvent("CircleCreated")!, [
+        0n,
+        FRESH_AJO,
+        TOKEN,
+        [JUDGE, ...BOT_ADDRS],
+      ]);
+      return {
+        ajoAddress: "",
+        tx: {
+          hash: "0xfactory",
+          wait: async () => ({
+            status: 1,
+            logs: [{ address: factoryAddress, topics: log.topics, data: log.data }],
+          }),
+        },
+      };
+    },
   };
 }
+
+const FACTORY = "0xcccccccccccccccccccccccccccccccccccccccc";
+const FACTORY_ABI = [
+  "event CircleCreated(uint256 indexed id, address indexed ajo, address indexed token, address[] members)",
+  "function createCircle(address[] members_, uint64 contributionTarget_, uint64 bondTarget_, address token_, uint64 roundDuration_, uint64 bondDuration_) returns (uint256, address)",
+];
 
 function makeRunner(calls: RecordedCall[], extra: Partial<ConstructorParameters<typeof AjoBotRunner>[0]> = {}) {
   const bots = BOT_ADDRS.map((address, i) => {
@@ -100,6 +143,9 @@ void describe("AjoBotRunner", () => {
 
     assert.equal(session.ajoAddress.toLowerCase(), FRESH_AJO);
     assert.equal(session.depositPerBot, 450n); // 50 bond + 4 x 100 contributions
+    assert.equal(session.roundDuration, DEFAULT_ROUND_DURATION_SEC);
+    assert.equal(session.bondDuration, DEFAULT_BOND_DURATION_SEC);
+    assert.ok(session.roundDuration >= 3600n, "judge session must not expire mid-demo");
 
     const deploy = calls.filter((c) => c.contract === "deploy");
     assert.equal(deploy.length, 1);
@@ -112,6 +158,8 @@ void describe("AjoBotRunner", () => {
       100n,
       50n,
       "0xaAaAaAaaAaAaAaaAaAAAAAAAAaaaAaAaAaaAaaAa", // checksummed TOKEN
+      DEFAULT_ROUND_DURATION_SEC,
+      DEFAULT_BOND_DURATION_SEC,
       { nonce: 1, maxFeePerGas: 2_000_000_000n, maxPriorityFeePerGas: 1_000_000_000n, gasLimit: 1_500_000n }, // bot1 nonce 0 was deployment; tip floor + gas headroom pinned
     ]);
 
@@ -159,7 +207,8 @@ void describe("AjoBotRunner", () => {
         [FRESH_AJO, [0n]],
       ],
     );
-    await runner.settleRound(FRESH_AJO);
+    const settled = await runner.settleRound(FRESH_AJO);
+    assert.equal(settled.txHash, "0xsettleRound");
     const settle = calls.filter((c) => c.method === "settleRound");
     assert.equal(settle.length, 1);
     assert.equal(settle[0].from, BOT_ADDRS[0]);
@@ -199,6 +248,96 @@ void describe("AjoBotRunner", () => {
     await assert.rejects(runner.createJudgeSession({ judgeAddress: JUDGE }), /rate cap hit/);
   });
 
+  void it("buildCreateCircleArgs: v1 4-arg, v2 spec order, reordered, unknown throws", () => {
+    const v = {
+      members: [JUDGE, ...BOT_ADDRS],
+      contributionTarget: 100n,
+      bondTarget: 50n,
+      token: TOKEN,
+      roundDuration: 3600n,
+      bondDuration: 7200n,
+    };
+    const inp = (name: string, type: string) => ({ name, type });
+    assert.deepEqual(
+      buildCreateCircleArgs(
+        [inp("members_", "address[]"), inp("contributionTarget_", "uint64"), inp("bondTarget_", "uint64"), inp("token_", "address")],
+        v,
+      ),
+      [v.members, 100n, 50n, TOKEN],
+    );
+    assert.deepEqual(
+      buildCreateCircleArgs(
+        [inp("members_", "address[]"), inp("token_", "address"), inp("bondDuration_", "uint64"), inp("roundDuration_", "uint64"), inp("bondTarget_", "uint64"), inp("contributionTarget_", "uint64")],
+        v,
+      ),
+      [v.members, TOKEN, 7200n, 3600n, 50n, 100n],
+    );
+    assert.throws(
+      () => buildCreateCircleArgs([inp("members_", "address[]"), inp("mystery_", "uint64")], v),
+      /not recognised/,
+    );
+    assert.equal(parseDurationEnv("X", undefined, 99n), 99n);
+    assert.equal(parseDurationEnv("X", "120", 99n), 120n);
+    assert.throws(() => parseDurationEnv("X", "0", 99n), /seconds/);
+    assert.throws(() => parseDurationEnv("X", "-5", 99n), /positive integer/);
+  });
+
+  void it("v2 calls: verifyPotFull/expireBonding/autoFill/grant with gas limits; v1 ABI fails closed", async () => {
+    const calls: RecordedCall[] = [];
+    const { runner } = makeRunner(calls);
+    const pub = { abiEncodedClearValues: "0x" + "00".repeat(31) + "01", decryptionProof: "0x1234" };
+    assert.equal((await runner.verifyPotFull(FRESH_AJO, 0n, pub)).txHash, "0xverifyPotFull");
+    await runner.expireBonding(FRESH_AJO);
+    await runner.autoFill(FRESH_AJO, BOT_ADDRS[2]);
+    await runner.botGrantStandingProof(FRESH_AJO, 1, JUDGE);
+    const by = (m: string) => calls.find((c) => c.method === m)!;
+    assert.deepEqual(by("verifyPotFull").args.slice(0, 3), [0n, pub.abiEncodedClearValues, pub.decryptionProof]);
+    assert.equal((by("verifyPotFull").args[3] as { gasLimit: bigint }).gasLimit, GAS_LIMITS.verifyPotFull);
+    assert.equal((by("expireBonding").args[0] as { gasLimit: bigint }).gasLimit, GAS_LIMITS.expireBonding);
+    assert.equal(by("autoFill").args[0], BOT_ADDRS[2]);
+    assert.equal((by("autoFill").args[1] as { gasLimit: bigint }).gasLimit, GAS_LIMITS.autoFill);
+    assert.equal(by("grantStandingProof").from, BOT_ADDRS[1]); // only the member themself grants
+    assert.equal(by("grantStandingProof").args[0], JUDGE);
+    await assert.rejects(runner.botGrantStandingProof(FRESH_AJO, 0, "0x0000000000000000000000000000000000000000"), /zero address/);
+    // v1 ABI: refuse before sending anything.
+    const v1Calls: RecordedCall[] = [];
+    const { runner: v1Runner } = makeRunner(v1Calls, {
+      ajoAbi: [{ type: "function", name: "createCircle", inputs: [] }] as never,
+    });
+    await assert.rejects(v1Runner.verifyPotFull(FRESH_AJO, 0n, pub), /not in the loaded/);
+    assert.equal(v1Calls.length, 0);
+  });
+
+  void it("settle pre-fills excess missing members past deadline (TooManyAutoFills guard)", async () => {
+    const calls: RecordedCall[] = [];
+    const missing = [JUDGE, ...BOT_ADDRS];
+    const { runner } = makeRunner(calls, {
+      missingMembersReader: async () => ({ missing, roundDeadline: 1n }),
+    });
+    await runner.settleRound(FRESH_AJO);
+    const fills = calls.filter((c) => c.method === "autoFill");
+    assert.equal(fills.length, 1); // 4 missing, contract in-tx fills 3
+    assert.equal(String(fills[0].args[0]).toLowerCase(), JUDGE.toLowerCase());
+    assert.equal(calls.filter((c) => c.method === "settleRound").length, 1);
+    assert.ok(calls.indexOf(fills[0]) < calls.findIndex((c) => c.method === "settleRound"));
+  });
+
+  void it("factory session: one factory tx, ajo parsed from CircleCreated log", async () => {
+    const calls: RecordedCall[] = [];
+    const { runner } = makeRunner(calls, { factoryAddress: FACTORY, factoryAbi: FACTORY_ABI as never });
+    const session = await runner.createJudgeSession({ judgeAddress: JUDGE });
+    assert.equal(session.ajoAddress.toLowerCase(), FRESH_AJO);
+    assert.equal(calls.filter((c) => c.method === "factoryCreateCircle").length, 1);
+    assert.equal(calls.filter((c) => c.method === "deployAjoShield").length, 0);
+    assert.equal(calls.filter((c) => c.method === "createCircle").length, 0);
+    const f = calls.find((c) => c.method === "factoryCreateCircle")!;
+    assert.equal((f.args.at(-1) as { gasLimit: bigint }).gasLimit, GAS_LIMITS.createCircleViaFactory);
+    assert.throws(
+      () => parseFactoryCircleCreated(FACTORY_ABI as never, FACTORY, { logs: [] }),
+      /no CircleCreated/,
+    );
+  });
+
   void it("loads real ABIs from Hardhat artifacts with the real function surface", async () => {
     const artifacts = await loadArtifacts();
     const names = (abi: unknown) =>
@@ -222,6 +361,21 @@ void describe("AjoBotRunner", () => {
     }
     assert.ok(!ajoFns.has("depositBond"));
     assert.ok(!ajoFns.has("depositAndBid"));
+    // v2 surface (artifact recompiled with the v2 contract).
+    for (const fn of [
+      "verifyPotFull",
+      "expireBonding",
+      "autoFill",
+      "cleanStandingOf",
+      "grantStandingProof",
+      "bondDeadline",
+      "roundDeadline",
+      "potFullVerified",
+      "potFullOutcome",
+    ]) {
+      assert.ok(ajoFns.has(fn), `AjoShield ABI has v2 ${fn}`);
+    }
+    assert.ok(artifacts.factoryAbi, "factory artifact loaded");
     const tokenFns = names(artifacts.tokenAbi);
     assert.ok(tokenFns.has("faucetMint"));
     assert.ok(tokenFns.has("confidentialTransferAndCall"));

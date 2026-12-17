@@ -1,8 +1,10 @@
 # AjoShield full live Round 0 (BSC testnet, chain 97)
 
-Prepared 17 Dec 2026. Judge = existing `ajoshield_deployer` keystore
-(0xf7cceC9Aa2B823398Bd650c7817Fd775B4168844). Token =
-0xEd2E15B9455552C912C2622269d8cBB8004D94b1. No secrets in chat, ever:
+Prepared 17 Dec 2026, v2 addresses current. Judge = existing
+`ajoshield_deployer` keystore
+(0xf7cceC9Aa2B823398Bd650c7817Fd775B4168844). v2 token =
+0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B, v2 factory =
+0x467453E2B7193A0eb0537477F1C7899C83E58c88. No secrets in chat, ever:
 passwords are typed only in your PC terminal (typing may look blank).
 
 ## 1. Create bot keystores (once)
@@ -27,8 +29,12 @@ pinned ~1 gwei effective price.
 ## 3. Run the full round
 
 ```bash
-cd ~/ajoshield/bot-runner && BOT_SHARED_PASSWORD=1 npm run live-round
+cd ~/ajoshield/bot-runner && AJO_TOKEN_ADDRESS=0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B AJO_FACTORY_ADDRESS=0x467453E2B7193A0eb0537477F1C7899C83E58c88 BOT_SHARED_PASSWORD=1 npm run live-round
 ```
+
+Without `AJO_FACTORY_ADDRESS` the runner direct-deploys instead of
+using the factory; that does not prove the factory path. Always
+carry both variables for v2 proof runs.
 
 Prompts: deployer password once, shared bot password once.
 Then it runs, in order:
@@ -55,7 +61,31 @@ Success line: `[done] LIVE ROUND 0 PASS ajo=0x... potFull=true userDecrypt=pass 
 Send back only that output (addresses, timings, handle). Never send
 passwords or keystore files.
 
-## Proven live 17 Dec 2026 (chain 97)
+## Proven live v2 17 Dec 2026 (chain 97, factory session)
+
+Factory `0x467453E2B7193A0eb0537477F1C7899C83E58c88`, session
+`0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A`, token
+`0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B`, durations 86,400s,
+`roundSettled[0]=true`, `currentRound=1`, factory `circleCount = 1`,
+winner sealed.
+
+| Metric | Measured |
+|---|---|
+| Cold encrypt incl KMS verify | 33,382 ms |
+| Warm encrypt (KMS cached) | 8,920 ms |
+| Factory session + 3-bot bond | 42,788 ms |
+| 4 sealed submissions | 31,427 ms |
+| `settleRound()` | 7,588 ms |
+| Public decrypt potFullProof[0] | 6,526 ms, `true`, 489-byte proof |
+| `verifyPotFull(0)` on-chain | tx `0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b`, outcome `true` |
+| User decrypt own claimable / bond | 0 in 4,229 ms / 50 in 3,026 ms |
+| ACL denials | peer bond, own dividend, slot-13 bid, peer claimable |
+
+cleanStanding skipped by design (session still Active; bit exists
+only after a completed cycle). Liveness auto-fill not exercised
+(86,400s durations, all submitted); short-duration smoke pending.
+
+## Proven live v1 17 Dec 2026 (chain 97, superseded)
 
 Session `0xC31B974439e9f47BC14061Cf11Af827Fd6e44feb`,
 `roundSettled[0]=true`, `currentRound=1`, winner sealed.
@@ -79,17 +109,21 @@ server and smoke.
 No transactions, no bot passwords, judge password only:
 
 ```bash
-cd ~/ajoshield/bot-runner && EXISTING_AJO=0xC31B974439e9f47BC14061Cf11Af827Fd6e44feb EXPECTED_JUDGE_CLAIMABLE=0 npm run live-round
+cd ~/ajoshield/bot-runner && EXISTING_AJO=0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A EXPECTED_JUDGE_CLAIMABLE=0 EXPECTED_JUDGE_BOND=50 npm run live-round
 ```
+
+(v1 session `0xC31B974439e9f47BC14061Cf11Af827Fd6e44feb` also still
+answers the same check; v2 above is the current proof.)
 
 Peer defaults to bot1 (`PEER_ADDRESS` overrides). Success line:
 `[done] USER DECRYPT PASS ajo=0x... judgeClaimable=0 peer=ACL-denied`.
 
 ## Top up bot1 before more sessions
 
-bot1 pays fresh deploy + createCircle + settleRound on top of its
-member txs. After the 17 Dec round it held ~0.0142 tBNB, below the
-0.015 server health floor (`/api/health` 503). Top up 0.06 tBNB
+bot1 pays createCircle + settleRound on top of its member txs. It
+was topped up 17 Dec (0.06 tBNB, then a further 0.05 tBNB before the
+v2 deploy) and held 0.124 tBNB at the v2 live round. If it ever
+drops near the 0.015 server health floor (`/api/health` 503), top up
 from the deployer (one line, deployer password prompt):
 
 ```bash
