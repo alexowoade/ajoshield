@@ -1,4 +1,6 @@
 /*
   Cross-Origin-Opener-Policy: same-origin
-  Cross-Origin-Embedder-Policy: require-corp
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https: http://127.0.0.1:*; style-src 'self' 'unsafe-inline'; img-src 'self' data:;
+  Cross-Origin-Embedder-Policy: credentialless
+  Cross-Origin-Resource-Policy: same-origin
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' chrome-extension:; worker-src 'self' blob:; connect-src 'self' https: http://127.0.0.1:* http://localhost:* chrome-extension:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'
+  X-Content-Type-Options: nosniff

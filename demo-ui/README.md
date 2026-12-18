@@ -78,9 +78,67 @@ sample data.
 
 ```sh
 cd demo-ui
-node e2e/serve-demo.mjs
+npm run serve
 # open http://127.0.0.1:4173 — click through as Guest Member #4
 ```
+
+`e2e/serve-demo.mjs` sends the same COOP/COEP/CSP headers as
+`_headers` (COEP `credentialless` by default; `DEMO_COEP=require-corp`
+tests the stricter mode), so local Live Mode tests what deploys.
+
+## Browser Live Mode load test (local, chain 97)
+
+Two terminals plus Chrome. Use `127.0.0.1` everywhere: `localhost`
+is a different origin and `CORS_ORIGIN` must match the page origin
+exactly. The bot API health path is `/api/health`, not `/health`.
+
+Terminal 1, bot API (shared bot keystore password only; it warms KMS
+keys before listening, so `/api/health` answers only after warmup):
+
+```sh
+cd ~/ajoshield/bot-runner && AJO_TOKEN_ADDRESS=0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B AJO_FACTORY_ADDRESS=0x467453E2B7193A0eb0537477F1C7899C83E58c88 CORS_ORIGIN=http://127.0.0.1:4173 BOT_SHARED_PASSWORD=1 npm run server
+curl -sS http://127.0.0.1:8787/api/health
+```
+
+Expect `ok:true`, chain 97, the v2 token, durations `86400`, and bot
+`balanceWei` rows above the 0.015 tBNB floor (503 if any bot is low).
+Do not pin one `BSC_TESTNET_RPC_URL`: startup probes all seeds and
+picks the fastest healthy one. Without `AJO_FACTORY_ADDRESS` sessions
+direct-deploy instead of using the factory.
+
+Terminal 2, demo UI with isolation headers (`build:live` also copies
+the SDK `encrypt.worker.js` next to the bundle; both are gitignored):
+
+```sh
+cd ~/ajoshield/demo-ui && npm run build:live && npm run serve
+```
+
+Chrome: open `http://127.0.0.1:4173/?api=http://127.0.0.1:8787`.
+Phase A (zero gas): DevTools console `window.crossOriginIsolated`
+must print `true`; connect MetaMask on BSC Testnet 97 with a funded
+account that is not bot1/bot2/bot3 (the API rejects a bot as judge);
+click **Live BSC Testnet** and confirm `GET /api/health` 200 and
+`live-sdk.bundle.js` 200 with no console errors. Phase B: Step 1
+creates a factory circle and bonds the bots (do not click twice:
+each session spends bot tBNB and the API rate-limits 2 sessions per
+wallet per hour), Step 2 faucet + cold browser encrypt (30-60s) +
+deposit + bond, Step 3 sealed bid, Step 4 settle + public decrypt +
+`verifyPotFull`, Step 5 EIP-712 decrypt own claimable, then Peek at
+peers for live ACL DENIED. Labels are mode-aware: live steps, logs,
+peer handles and reset say LIVE (reset stays in live mode and spends
+nothing until Step 1 is clicked again); demo labels appear only in
+demo mode. The `?api=` port must match the bot API actually running
+(default 8787; if the server printed another port, use that port).
+Wallet connect uses EIP-6963 discovery and prefers MetaMask over
+`window.ethereum` (another wallet extension may claim that slot and
+never pop up: `eth_accounts` -32603, silent Connect). Connect and
+Step 1 both call `eth_requestAccounts` first (the prompt/unlock
+call; ethers `getSigner()` alone only reads `eth_accounts` and
+never prompts), then switch/add BSC Testnet 97. If no popup
+appears, click the MetaMask toolbar icon: a request may be pending
+there (-32002). Unlock MetaMask before Step 1; never export a
+deployer private key into MetaMask, fund a normal MetaMask account
+with tBNB instead.
 
 ## E2E tests (Playwright)
 

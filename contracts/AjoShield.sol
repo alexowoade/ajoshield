@@ -281,7 +281,14 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
         _deposit[from] = FHE.isInitialized(_deposit[from]) ? FHE.add(_deposit[from], amount) : amount;
         FHE.allowThis(_deposit[from]);
         FHE.allow(_deposit[from], from);
-        return FHE.asEbool(true);
+        // ERC-7984: the token drives its refund select with this ebool,
+        // so it needs transient ACL on the handle in this transaction.
+        // (AjoTestToken ignores the return value, which hid this;
+        // canonical cUSDCMock is expected to need it. Unproven live
+        // until a canonical circle runs.)
+        ebool ok = FHE.asEbool(true);
+        FHE.allowTransient(ok, msg.sender);
+        return ok;
     }
 
     /// @notice Post bond from deposit balance (real token path).

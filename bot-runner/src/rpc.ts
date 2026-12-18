@@ -106,6 +106,52 @@ export function createBscProvider(url: string, timeoutMs = rpcTimeoutMs()): Json
   return new JsonRpcProvider(req, 97, { staticNetwork: true, batchMaxCount: 1 });
 }
 
+/**
+ * Read-only balance reader that rotates endpoints on failure.
+ * 18 Dec 2026: /api/health did 3 fresh getBalance calls per request
+ * on the single boot-picked endpoint; when that seed node went slow,
+ * every health check 503'd on TIMEOUT and Live mode would not open,
+ * even though the bots were funded and other seeds were healthy.
+ * One endpoint per call: the caller's retry lands on the next
+ * endpoint, a success sticks. Reads only, so no duplicate-broadcast
+ * risk; tx sending stays on the single primary provider. Short
+ * per-request timeout (default 4s) so a hung node fails fast enough
+ * for the retry to matter inside a browser health check.
+ */
+export function createBalanceReader(
+  urls: readonly string[],
+  opts: {
+    timeoutMs?: number;
+    providerFactory?: (url: string, timeoutMs: number) => { getBalance(a: string): Promise<bigint> };
+  } = {},
+): { getBalance(a: string): Promise<bigint>; currentUrl(): string } {
+  if (!urls.length) throw new Error("createBalanceReader: no RPC urls");
+  const timeoutMs = opts.timeoutMs ?? 4_000;
+  const factory = opts.providerFactory ?? ((u, t) => createBscProvider(u, t));
+  const providers = new Map<string, { getBalance(a: string): Promise<bigint> }>();
+  let cursor = 0;
+  const providerFor = (url: string) => {
+    let p = providers.get(url);
+    if (!p) { p = factory(url, timeoutMs); providers.set(url, p); }
+    return p;
+  };
+  return {
+    currentUrl: () => urls[cursor],
+    async getBalance(address: string): Promise<bigint> {
+      const idx = cursor; // parallel calls share one endpoint
+      try {
+        const v = await providerFor(urls[idx]).getBalance(address);
+        cursor = idx; // stick to the endpoint that answered
+        return v;
+      } catch (e) {
+        // Advance once per failing wave, not once per parallel call.
+        if (cursor === idx) cursor = (idx + 1) % urls.length;
+        throw e;
+      }
+    },
+  };
+}
+
 /** Retry a plain read (never a tx send) with backoff. */
 export async function retryRead<T>(
   label: string,

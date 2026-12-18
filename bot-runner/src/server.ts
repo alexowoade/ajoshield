@@ -10,6 +10,9 @@
  * deadlines (null on a v1 ABI); settle works post-deadline too, where
  * the contract auto-fills non-submitters in the settle tx. Auth is
  * unchanged: settle/bot-bids still require the session token.
+ * Health: bot balances cached (30s fresh, stale-while-revalidate
+ * to 5min flagged balancesStale, retry + RPC endpoint rotation);
+ * a flaky seed node must not 503 Live-mode entry for funded bots.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -20,7 +23,7 @@ import { ZamaFheSdkAdapter } from "./fheAdapter.js";
 import { loadBotKeystores } from "./keystore.js";
 import { SessionRateLimiter } from "./rateLimit.js";
 import { AjoBotRunner, BSC_TESTNET_CHAIN_ID, ajoCapabilities, durationsFromEnv, factoryAddressFromEnv, ethersConnector, loadArtifacts, readMissingMembers, type JudgeSession } from "./runner.js";
-import { createBscProvider, pickRpcUrl, resolveRpcUrls } from "./rpc.js";
+import { createBalanceReader, createBscProvider, pickRpcUrl, resolveRpcUrls } from "./rpc.js";
 
 export interface ServerDeps {
   runner: Pick<AjoBotRunner,"botAddresses"|"createJudgeSession"|"botSubmitRoundFromDeposit"|"settleRound">;
@@ -29,6 +32,12 @@ export interface ServerDeps {
   roundReader?: (ajoAddress:string)=>Promise<number>;
   tokenAddress: string; corsOrigin?: string; trustProxy?: boolean;
   minBotGasWei?: bigint; limiter?: SessionRateLimiter;
+  /** Bot balance cache: fresh TTL, max stale served on RPC error,
+   * per-attempt timeout and attempts per refresh. Defaults
+   * 30s / 5min / 4s / 3. Set cache+stale to 0 to fail closed on
+   * every request (tests). */
+  balanceCacheMs?: number; balanceStaleMs?: number;
+  balanceTimeoutMs?: number; balanceAttempts?: number;
   defaultBotBids?: readonly [bigint,bigint,bigint];
   /** v2 durations the runner creates sessions with (health display). */
   sessionDurations?: { roundDuration: bigint; bondDuration: bigint };
@@ -64,7 +73,7 @@ function tokenOk(req:IncomingMessage,stored:Stored):boolean{
   const a=Buffer.from(h),b=Buffer.from(stored.token);
   return a.length===b.length&&timingSafeEqual(a,b);
 }
-export function createJudgeApiServer(deps:ServerDeps):Server{
+export function createJudgeApiServer(deps:ServerDeps):Server&{warmBalances():Promise<void>}{
   const cors=deps.corsOrigin??"*", trust=deps.trustProxy??false;
   const minGas=deps.minBotGasWei??15_000_000_000_000_000n;
   const bids=deps.defaultBotBids??([10n,0n,30n] as const);
@@ -72,22 +81,74 @@ export function createJudgeApiServer(deps:ServerDeps):Server{
   const botSet=new Set(deps.runner.botAddresses.map(a=>a.toLowerCase()));
   const sessions=new Map<string,Stored>();
   const inFlightByWallet=new Map<string,Promise<JudgeSession>>();
+  // Bot balances are cached per bot: a health check must not do 3
+  // fresh RPC reads every time. 18 Dec 2026 the boot-picked seed
+  // node went slow, every getBalance timed out, and /api/health
+  // 503'd in a loop so Live mode would not open for funded bots.
+  // Fresh 30s; past that, serve stale instantly and refresh in the
+  // background (single-flight); stale is only served up to 5min and
+  // is flagged in the health body, never presented as fresh. A
+  // refresh retries each bot (the balance reader rotates RPC
+  // endpoints per failure) with a short per-attempt timeout. Cold
+  // or too-old cache awaits the refresh and fails closed on error.
+  const cacheMs=deps.balanceCacheMs??30_000, staleMs=deps.balanceStaleMs??300_000;
+  const attemptMs=deps.balanceTimeoutMs??4_000, attempts=Math.max(1,deps.balanceAttempts??3);
+  const balCache=new Map<string,{balanceWei:bigint;at:number}>();
+  let balInFlight:Promise<void>|null=null, balError:string|null=null;
+  async function readBot(address:string):Promise<bigint>{
+    let last:unknown;
+    for(let i=1;i<=attempts;i++){
+      try{
+        return await Promise.race([deps.balanceReader.getBalance(address),
+          new Promise<never>((_,rej)=>setTimeout(()=>rej(new Error(`getBalance timeout after ${attemptMs}ms`)),attemptMs))]);
+      }catch(e){last=e; if(i<attempts)await new Promise(r=>setTimeout(r,400*i));}
+    }
+    throw last instanceof Error?last:new Error(String(last));
+  }
+  function refreshBalances():Promise<void>{
+    if(balInFlight)return balInFlight;
+    balInFlight=(async()=>{
+      const results=await Promise.allSettled(deps.runner.botAddresses.map(async address=>{
+        const balanceWei=await readBot(address);
+        balCache.set(address,{balanceWei,at:Date.now()});
+      }));
+      const failed=results.filter((r):r is PromiseRejectedResult=>r.status==="rejected");
+      balError=failed.length?failed.map(r=>r.reason instanceof Error?r.reason.message:String(r.reason)).join("; "):null;
+      if(failed.length)throw new Error(balError??"balance refresh failed");
+    })().finally(()=>{balInFlight=null;});
+    return balInFlight;
+  }
   async function gas(){
-    const rows=await Promise.all(deps.runner.botAddresses.map(async address=>({address,balanceWei:await deps.balanceReader.getBalance(address)})));
+    const now=Date.now();
+    const ages=deps.runner.botAddresses.map(a=>{const c=balCache.get(a);return c?now-c.at:Infinity;});
+    const maxAge=Math.max(...ages);
+    if(maxAge>cacheMs){
+      if(maxAge<=staleMs){
+        void refreshBalances().catch(()=>{}); // stale-while-revalidate
+      }else{
+        try{await refreshBalances();}
+        catch(e){ if(maxAge>staleMs)throw e; } // too old: fail closed
+      }
+    }
+    const rows=deps.runner.botAddresses.map(address=>({address,balanceWei:balCache.get(address)!.balanceWei}));
     const low=rows.filter(r=>r.balanceWei<minGas);
     if(low.length)throw new Error(`Bot tBNB below floor: ${low.map(r=>`${r.address}=${r.balanceWei}`).join(", ")}`);
-    return rows.map(r=>({address:r.address,balanceWei:r.balanceWei.toString()}));
+    const ageMs=Math.max(...deps.runner.botAddresses.map(a=>Date.now()-balCache.get(a)!.at));
+    return{bots:rows.map(r=>({address:r.address,balanceWei:r.balanceWei.toString()})),
+      balancesStale:ageMs>cacheMs,balanceAgeMs:ageMs,
+      ...(ageMs>cacheMs&&balError?{balanceError:balError}:{})};
   }
   const pub=(s:Stored)=>({ajoAddress:s.ajoAddress,judgeAddress:s.judgeAddress,botAddresses:s.botAddresses,
     contributionTarget:s.contributionTarget,bondTarget:s.bondTarget,depositPerBot:s.depositPerBot,tokenAddress:deps.tokenAddress,
     roundDuration:s.roundDuration,bondDuration:s.bondDuration,bondDeadline:s.bondDeadline,roundDeadline:s.roundDeadline});
-  return createServer(async(req,res)=>{
+  const server=createServer(async(req,res)=>{
     const method=req.method??"GET";
     const pathname=new URL(req.url??"/","http://127.0.0.1").pathname;
     if(method==="OPTIONS"){res.writeHead(204,{"Access-Control-Allow-Origin":cors,"Access-Control-Allow-Methods":"GET, POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type, x-session-token"});res.end();return;}
     try{
       if(method==="GET"&&pathname==="/api/health"){
-        try{send(res,200,{ok:true,chainId:97,tokenAddress:deps.tokenAddress,bots:await gas(),activeSessions:sessions.size,
+        try{const g=await gas();send(res,200,{ok:true,chainId:97,tokenAddress:deps.tokenAddress,bots:g.bots,
+          balancesStale:g.balancesStale,balanceAgeMs:g.balanceAgeMs,...("balanceError" in g?{balanceError:g.balanceError}:{}),activeSessions:sessions.size,
           roundDuration:deps.sessionDurations?deps.sessionDurations.roundDuration.toString():null,
           bondDuration:deps.sessionDurations?deps.sessionDurations.bondDuration.toString():null},cors);}
         catch(e){send(res,503,{ok:false,error:e instanceof Error?e.message:String(e)},cors);} return;
@@ -163,6 +224,9 @@ export function createJudgeApiServer(deps:ServerDeps):Server{
     }catch(e){const msg=e instanceof Error?e.message:String(e);
       send(res,msg.includes("JSON")||msg.includes("too large")?400:502,{error:msg},cors);}
   });
+  // Boot warm-up hook: fill the balance cache before listening so
+  // the first judge health check is instant, not a cold RPC read.
+  return Object.assign(server,{warmBalances:async()=>{await gas();}});
 }
 async function startServer():Promise<void>{
   const rpcUrl=await pickRpcUrl(resolveRpcUrls(),{log:console.log});
@@ -193,11 +257,20 @@ async function startServer():Promise<void>{
     tokenAddress,fhe,connector:ethersConnector(artifacts),ajoAbi:artifacts.ajoAbi,...durations,deadlineReader,
     missingMembersReader:async(a:string)=>caps.hasAutoFill?readMissingMembers(new Contract(a,artifacts.ajoAbi,provider) as never):{missing:[]},
     factoryAddress:factoryAddressFromEnv(),factoryAbi:artifacts.factoryAbi});
-  const server=createJudgeApiServer({runner,balanceReader:provider,tokenAddress,
+  // Balance reads rotate across all candidate endpoints on failure
+  // (reads only); tx sending stays on the boot-picked provider.
+  const balanceReader=createBalanceReader([rpcUrl,...resolveRpcUrls().filter(u=>u!==rpcUrl)]);
+  const server=createJudgeApiServer({runner,balanceReader,tokenAddress,
     roundReader:async(a)=>Number(await new Contract(a,artifacts.ajoAbi,provider).currentRound()),
     sessionDurations:durations,deadlineReader,
     corsOrigin:process.env.CORS_ORIGIN??"*",trustProxy:process.env.TRUST_PROXY==="true"});
   console.log(`[v2] durations round=${durations.roundDuration}s bond=${durations.bondDuration}s verifyPotFull=${caps.hasVerifyPotFull} deadlines=${caps.hasDeadlines}`);
+  // Fill the balance cache before listening; a slow RPC here must
+  // not block boot forever, health retries on its own after.
+  try{await Promise.race([server.warmBalances(),
+    new Promise((_,rej)=>setTimeout(()=>rej(new Error("balance warm-up timeout")),20_000))]);
+    console.log("[health] bot balances cached");}
+  catch(e){console.log(`[health] balance warm-up failed (${e instanceof Error?e.message:e}); health will retry`);}
   server.listen(port,host,()=>console.log(`[AjoShield Bot API] http://${host}:${port} chain=97 token=${tokenAddress}`));
 }
 if(process.argv[1]===fileURLToPath(import.meta.url))

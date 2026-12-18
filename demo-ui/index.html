@@ -22,13 +22,13 @@
     <p class="pain">Every month, millions of people pool money with people they trust and take turns receiving the pot. But in a normal circle, everyone sees who is desperate. Ask to take the pot early and the whole group learns your business.</p>
     <p class="pain">AjoShield seals that moment. You bid the discount you accept to take the pot now. The highest bid wins, the discount is shared back, and <strong>losing bids stay sealed forever</strong>. Nobody learns who needed money urgently, or how urgently.</p>
     <p class="memorable">Same circle, same private need.</p>
-    <p class="honest-note">Honest status: v2 contracts are deployed and exact_match-verified on BSC Testnet (chain 97), a full live v2 Round 0 passed 17 Dec 2026 through the factory (session 0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A, settle 7.6s, public decrypt potFull=true, on-chain verifyPotFull anchored), and a second factory circle (0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937) completed all 4 rounds the same day: deadline auto-fill for a ghosting member, silent bond auto-cover, cleanStanding proven both ways, winner rotation sealed. This page itself is still a walletless demo you can click through now; browser Live Mode needs a hosted bot API and is not proven from this page yet, so clicks here are not live chain results.</p>
+    <p class="honest-note">Honest status: v2 contracts are deployed and exact_match-verified on BSC Testnet (chain 97), a full live v2 Round 0 passed 17 Dec 2026 through the factory (session 0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A, settle 7.6s, public decrypt potFull=true, on-chain verifyPotFull anchored), and a second factory circle (0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937) completed all 4 rounds the same day: deadline auto-fill for a ghosting member, silent bond auto-cover, cleanStanding proven both ways, winner rotation sealed. This page itself is still a walletless demo you can click through now; The default below is a walletless demo and its clicks send no transactions. Live BSC Testnet mode, when a bot API is connected, sends real chain-97 testnet transactions; a full Chrome MetaMask live Round 0 passed 18 Dec 2026 through the factory (circle 0x7114c5895E9D5A435889ABb7A0AD42edA5212762: factory create + 3 bot bonds, wallet faucet/deposit/bond, sealed bid 40, 4/4 sealed entries, settle, potFull=true anchored on-chain, EIP-712 payout decrypt 361, and live KMS ACL DENIED on a peer bid handle). Bot API hosting for judges is still pending.</p>
   </section>
 
   <section class="panel" id="live-touch">
-    <h2><span>Try the flow</span> <span class="tag" data-testid="status-badge" data-badge>demo skeleton</span> <span class="tag tag-guest" id="guestTag" data-testid="status-badge" data-badge>Guest Member #4 · 0xDemo…0004</span></h2>
-    <p>No wallet needed. You are <strong>Guest Member #4</strong> in a fresh demo circle with three bots, clean Round 0. Click through in under a minute. Connecting a wallet is an optional upgrade for the live version later; it never blocks this demo.</p>
-    <p class="small" id="walletStatus">Wallet: not connected, and not required for the demo. Live mode needs a hosted bot API (?api=...) and a browser load test; contracts and SDK are live on chain 97.</p>
+    <h2><span>Try the flow</span> <span class="tag" id="flowTag" data-testid="status-badge" data-badge>demo skeleton</span> <span class="tag tag-guest" id="guestTag" data-testid="status-badge" data-badge>Guest Member #4 · 0xDemo…0004</span></h2>
+    <p id="flowIntro">No wallet needed. You are <strong>Guest Member #4</strong> in a fresh demo circle with three bots, clean Round 0. Click through in under a minute. Connecting a wallet is an optional upgrade for the live version later; it never blocks this demo.</p>
+    <p class="small" id="walletStatus">Wallet: not connected, and not required for the demo. Live mode needs a bot API (?api=...) and MetaMask; contracts and SDK are live on chain 97.</p>
 
     <div class="mode-row" role="group" aria-label="Mode">
       <button id="modeDemoBtn" class="btn btn-mode is-on" type="button" aria-pressed="true">Demo mode</button>
@@ -46,13 +46,13 @@
       <li data-step="settle"><span class="step-dot">4</span><div><strong>Settle round</strong><p>One encrypted settlement. Every member's claimable balance updates; only the winner's jumps. Outsiders see only <code>roundSettled</code> and the public pot-full proof. <strong>The winner is never revealed.</strong></p><button id="settleBtn" class="btn" type="button" disabled data-testid="action-settle-round">Settle round (demo)</button> <span class="hint" id="settleHint">Submit bid first</span></div></li>
       <li data-step="decrypt"><span class="step-dot">5</span><div><strong>Decrypt my payout, then replay</strong><p>Only you can decrypt your own claimable balance. That, and only that, tells you whether you took the pot. Then reset and try a higher or lower urgency bid.</p><button id="decryptBtn" class="btn" type="button" disabled data-testid="action-decrypt-own">Decrypt my payout (demo)</button> <span class="hint" id="decryptHint">Settle round first</span> <button id="resetBtn" class="btn btn-ghost" type="button" disabled data-testid="action-reset-demo">Reset demo circle</button> <span class="hint" id="resetHint">Finish a round first</span></div></li>
     </ol>
-    <p class="caption">Interactive simulation mirroring AjoShield.sol state transitions and ACL rules; switch to Live BSC Testnet with a hosted bot API to sign real FHE transactions.</p>
+    <p class="caption" id="flowCaption">Interactive simulation mirroring AjoShield.sol state transitions and ACL rules; switch to Live BSC Testnet with a hosted bot API to sign real FHE transactions.</p>
     <p class="log" id="flowLog" aria-live="polite" data-testid="status-bar">Idle — Guest Member #4 ready. Step 1 is clickable now, no wallet, no tBNB, no setup.</p>
   </section>
 
   <section class="grid">
     <article class="panel">
-      <h2><span>Peek at peers</span> <span class="tag" data-testid="status-badge" data-badge>sample handles</span></h2>
+      <h2><span>Peek at peers</span> <span class="tag" id="peekTag" data-testid="status-badge" data-badge>sample handles</span></h2>
       <p>This is all anyone sees of the other members' bids. Try to decrypt one.</p>
       <ul class="handles" id="peerHandles"></ul>
       <p class="log" id="peekLog" aria-live="polite" data-testid="status-bar">Idle — no peek attempted yet. Pick a peer and try.</p>
@@ -60,13 +60,13 @@
     </article>
 
     <article class="panel">
-      <h2><span>Decrypt my payout</span> <span class="tag" data-testid="status-badge" data-badge>demo</span></h2>
+      <h2><span>Decrypt my payout</span> <span class="tag" id="decryptTag" data-testid="status-badge" data-badge>demo</span></h2>
       <p>Only you can decrypt your own claimable balance. In the live version this is a signed user-decryption through the Zama relayer. Peers learn nothing from it.</p>
       <p class="log" id="decryptLog" aria-live="polite" data-testid="status-bar"><span data-testid="own-outcome-panel">Idle — settle a round first, then decrypt only your own balance.</span></p>
     </article>
 
     <article class="panel" data-testid="settlement-panel">
-      <h2><span>Public proof: pot full</span> <span class="tag" data-testid="status-badge" data-badge>demo</span></h2>
+      <h2><span>Public proof: pot full</span> <span class="tag" id="potTag" data-testid="status-badge" data-badge>demo</span></h2>
       <p>One thing is public by design: proof the pot filled, via <code>makePubliclyDecryptable</code> and relayer public decryption, then anchored on-chain by <code>verifyPotFull</code> / <code>FHE.checkSignatures</code> (proven live on v2, tx 0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b). Amounts and winner stay sealed.</p>
       <p class="log" id="potLog" data-testid="status-bar">Idle — no round settled yet in this demo session. 0 of 4 sealed entries.</p>
       <p class="small" data-testid="settlement-winner-status">Winner status: SEALED (encrypted) — never revealed, in demo or live.</p>
@@ -136,13 +136,13 @@
       <li>User decryption proven live on v2 17 Dec 2026: own claimable 0, own bond 50; peer, mid-cycle dividend, and raw slot-13 bid handle ACL DENIED. On-chain verifyPotFull tx 0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b, outcome true.</li>
       <li>Full live cycle complete 17 Dec 2026, factory circle 1 (0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937): bot1 ghosted Round 1, early settle reverted, post-deadline auto-fill tx 0x472206c7fccf98da9b8c7960883c7abd1b9a436ca9004cd8dbd91ac156679913, verifyPotFull anchored true all 4 rounds, final settle tx 0xbbfe54fd2c60c7d25a3327197e5347082767b0ba37af6ccc156d27fcc80595cb, phase Complete. Judge cleanStanding=true (bond 50, dividend 13, claimable 376); bot3 cleanStanding=false after silent 40-unit bond auto-cover (bond 10). Grant tx 0x137375688396235ea32df78632b7d87bc7c0f2f541dcb9cb1adfc4e5a5744667: verifier decrypted one bit, bond stayed ACL DENIED.</li>
       <li>Bonding-expiry abort proven live 17 Dec 2026, factory circle 3 (0x9EB697497Fd79815F9Ebe3CdE0b747D68c473299): judge bonded 1/4 while 3 bots ghosted, early expireBonding reverted DeadlineNotReached, post-deadline expire tx 0xf142594bfecf7f8879910c0cfab6c1a0f42128cf803c9111f655ffab6f802210 phase Aborted, reclaim tx 0x78c18c49b77a596192b2aedecb1b48ae2a7dab85a788a556f92276a4856d469a claimable 120, withdraw tx 0x2449cc8adf71558d26986906c4e42f2af8520e82740c17aa3b48f622c9cf1a76 recovered exactly 120/120.</li>
-      <li>Still pending live, not claimed: canonical cUSDCMock test circle, browser Live Mode load test + bot API hosting.</li>
+      <li>Still pending live, not claimed: canonical cUSDCMock test circle and bot API hosting.</li>
     </ul>
   </section>
 </main>
 
 <footer>
-  <p>AjoShield · BNB Chain Privacy Hackathon, Zama track · submit by 16 Jan 2027 00:59 WAT · Walletless demo UI; recorded Chain 97 v2 proofs above, clicks here do not send live txs.</p>
+  <p>AjoShield · BNB Chain Privacy Hackathon, Zama track · submit by 16 Jan 2027 00:59 WAT · Demo clicks send no txs; Live BSC Testnet mode sends real chain-97 testnet txs when connected.</p>
 </footer>
 <script src="app.js"></script>
 </body>

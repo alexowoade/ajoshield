@@ -1,3 +1,4 @@
 live-sdk.bundle.js
+encrypt.worker.js
 playwright-report/
 test-results/

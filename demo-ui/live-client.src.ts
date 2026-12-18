@@ -13,13 +13,77 @@
  * cleanStanding decrypt + grantStandingProof (permanent, one bit);
  * deadlines surfaced from the session API / chain.
  */
-import { AbiCoder, BrowserProvider, Contract, keccak256 } from "ethers";
+import { AbiCoder, BrowserProvider, Contract, Interface, keccak256 } from "ethers";
 import { ZamaSDK, indexedDBStorage } from "@zama-fhe/sdk";
 import { bscTestnet } from "@zama-fhe/sdk/chains";
 import { createConfig } from "@zama-fhe/sdk/ethers";
 import { web } from "@zama-fhe/sdk/web";
 
-declare global { interface Window { ethereum?: unknown; AjoLiveClient?: unknown; } }
+declare global { interface Window { ethereum?: unknown; __ajoEthereum?: unknown;
+  __ajoEthereumLabel?: string; __ajoProviderIds?: WeakMap<object, number>;
+  __ajoProviderSeq?: number; AjoLiveClient?: unknown; } }
+type Eip1193 = { request: (a: { method: string; params?: unknown }) => Promise<unknown>;
+  isMetaMask?: boolean; providers?: Eip1193[]; [flag: string]: unknown };
+/**
+ * Pick the real MetaMask provider (strict, fix v2 18 Dec). Several
+ * other wallets set isMetaMask=true for compatibility, so a single
+ * find() with `rdns OR name OR isMetaMask` returns whichever wallet
+ * announced first, not MetaMask: requests then pend forever in a
+ * wallet that never pops up. Order: provider app.js connected with,
+ * rdns io.metamask, exact name MetaMask, isMetaMask with no
+ * other-wallet flag, same on providers[], then window.ethereum.
+ */
+const OTHER_WALLET_FLAGS = ["isTrust", "isTrustWallet", "isPhantom", "isOkxWallet", "isOKExWallet",
+  "isBraveWallet", "isCoinbaseWallet", "isRabby", "isTokenPocket", "isBitKeep", "isMathWallet"];
+const looksOtherWallet = (p?: Eip1193 | null) => !!p && OTHER_WALLET_FLAGS.some((f) => p[f]);
+const isRealMetaMask = (p?: Eip1193 | null) => !!p && !!p.isMetaMask && !looksOtherWallet(p);
+/** Stable per-object id, shared with app.js via window WeakMap, so
+ * page logs prove app and bundle hold the SAME provider object. */
+function providerLabel(p?: Eip1193 | null): string {
+  if (!p) return "no provider";
+  if (!window.__ajoProviderIds) { window.__ajoProviderIds = new WeakMap(); window.__ajoProviderSeq = 0; }
+  if (!window.__ajoProviderIds.has(p)) window.__ajoProviderIds.set(p, ++(window.__ajoProviderSeq as number));
+  const flags = OTHER_WALLET_FLAGS.concat(["isMetaMask"]).filter((f) => p[f]).join("+") || "no-flags";
+  const shared = window.__ajoEthereum === p && window.__ajoEthereumLabel
+    ? `, app-selected ${window.__ajoEthereumLabel}` : "";
+  return `provider #${window.__ajoProviderIds.get(p)} (${flags}${shared})`;
+}
+async function pickEthereum(): Promise<Eip1193 | null> {
+  const shared = window.__ajoEthereum as Eip1193 | undefined;
+  if (shared?.request) return shared;
+  const announced: Array<{ info?: { rdns?: string; name?: string }; provider: Eip1193 }> = [];
+  const onAnnounce = (e: Event) => {
+    const d = (e as CustomEvent).detail;
+    if (d?.provider && !announced.some((w) => w.provider === d.provider)) announced.push(d);
+  };
+  window.addEventListener("eip6963:announceProvider", onAnnounce);
+  window.dispatchEvent(new Event("eip6963:requestProvider"));
+  await new Promise((r) => setTimeout(r, 500));
+  window.removeEventListener("eip6963:announceProvider", onAnnounce);
+  const byRdns = announced.find((w) => w.info?.rdns === "io.metamask");
+  const byName = announced.find((w) => /^metamask$/i.test((w.info?.name ?? "").trim()) && !looksOtherWallet(w.provider));
+  const byFlag = announced.find((w) => isRealMetaMask(w.provider));
+  const eth = window.ethereum as Eip1193 | undefined;
+  const picked = byRdns?.provider ?? byName?.provider ?? byFlag?.provider ??
+    (eth?.providers?.length ? eth.providers.find(isRealMetaMask) ?? null : eth?.request ? eth : null);
+  // Bind our pick back so app.js Connect reuses THIS object instead
+  // of authorizing a different wallet than the bundle signs with.
+  if (picked) window.__ajoEthereum = picked;
+  return picked;
+}
+/** Deep error code: ethers wraps provider errors (4100 hides inside). */
+function deepCode(err: unknown): number | undefined {
+  const e = err as { code?: number; error?: { code?: number }; info?: { error?: { code?: number } } };
+  return e?.code ?? e?.error?.code ?? e?.info?.error?.code;
+}
+function walletError(err: unknown): Error {
+  const code = deepCode(err);
+  if (code === 4100) return new Error("Wallet account not authorized for this site (4100): unlock MetaMask, select the circle member account, click Connect wallet, approve, then click the step again. No transaction was sent and the circle is preserved; do not reload");
+  if (code === 4001) return new Error("Wallet request rejected in MetaMask; approve it and click again");
+  if (code === -32002) return new Error("A wallet request is already pending: click the MetaMask toolbar icon, approve it there, then click again");
+  if (code === -32603) return new Error("Wallet internal error (eth_accounts -32603): unlock MetaMask, disable other wallet extensions or set MetaMask as default, reload, and click Connect wallet first");
+  return err instanceof Error ? err : new Error(String(err));
+}
 export const FIRST_ENCRYPT_MESSAGE =
   "First encryption verifies Zama KMS keys (~30-60s); subsequent bids are fast";
 const GAS = { maxFeePerGas: 2_000_000_000n, maxPriorityFeePerGas: 1_000_000_000n };
@@ -68,6 +132,8 @@ const AJO_ABI = [
   "function potFullProof(uint256 round) external view returns (bytes32)",
   "function claimableOf(address m) external view returns (bytes32)",
   "function currentRound() external view returns (uint256)",
+  "function submittedThisRound(address m) external view returns (bool)",
+  "function submissionsThisRound() external view returns (uint256)",
   "function phase() external view returns (uint8)",
   // v2 (calls revert on a v1 deployment; every use is feature-checked
   // by try/read first and degrades with a status note, never a claim)
@@ -90,6 +156,7 @@ const TOKEN_ABI = [
 export class LiveBscAjoClient {
   private apiBase: string; private onStatus: (m: string) => void;
   private provider: BrowserProvider | null = null;
+  private eth: Eip1193 | null = null;
   private signerAddress = ""; private sdk: ZamaSDK | null = null;
   private sessionToken = "";
   ajoAddress = ""; tokenAddress = ""; botAddresses: string[] = [];
@@ -102,20 +169,198 @@ export class LiveBscAjoClient {
     this.onStatus = opts.onStatus ?? (() => {});
     this.tokenMode = opts.tokenMode ?? "ajoTestToken";
   }
-  private async ensure() {
-    if (this.sdk && this.provider) return { sdk: this.sdk, provider: this.provider, signer: await this.provider.getSigner(), address: this.signerAddress };
-    if (!window.ethereum) throw new Error("No injected wallet (MetaMask) found");
-    const provider = new BrowserProvider(window.ethereum as never);
-    const signer = await provider.getSigner();
-    const address = await signer.getAddress();
-    const net = await provider.getNetwork();
-    if (net.chainId !== 97n) throw new Error(`Switch wallet to BSC Testnet (97); connected to ${net.chainId}`);
+  private async requestAccounts(eth: Eip1193): Promise<string[]> {
+    // eth_requestAccounts is the call that prompts/unlocks/authorizes.
+    // 30s timeout: a request pending in a wallet that never pops up
+    // must fail loudly, not hang the step forever.
+    const accounts = (await Promise.race([
+      eth.request({ method: "eth_requestAccounts" }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error(
+        "No wallet response in 30s: request pending in a wallet that did not pop up. Click the MetaMask toolbar icon and approve/reject any pending request; if none, disable other wallet extensions, restart Chrome, unlock MetaMask, click Connect wallet first.")), 30000)),
+    ])) as string[];
+    if (!accounts?.[0]) throw new Error("Wallet returned no account; unlock MetaMask and retry");
+    return accounts;
+  }
+  private async ensureChain(eth: Eip1193) {
+    let chainId = (await eth.request({ method: "eth_chainId" })) as string;
+    if (chainId === "0x61") return;
+    try {
+      await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0x61" }] });
+    } catch (switchErr) {
+      if (deepCode(switchErr) !== 4902) throw switchErr;
+      await eth.request({ method: "wallet_addEthereumChain", params: [{
+        chainId: "0x61", chainName: "BNB Smart Chain Testnet",
+        rpcUrls: ["https://data-seed-prebsc-1-s1.binance.org:8545"],
+        nativeCurrency: { name: "tBNB", symbol: "tBNB", decimals: 18 },
+        blockExplorerUrls: ["https://testnet.bscscan.com"],
+      }] });
+    }
+    chainId = (await eth.request({ method: "eth_chainId" })) as string;
+    if (chainId !== "0x61") throw new Error(`Wallet is on chain ${chainId}, not BSC Testnet 97 (0x61); switch network in MetaMask and retry`);
+  }
+  /**
+   * Re-validate authorization on EVERY step (fix 18 Dec, Step 2 4100).
+   * The cached path used to return the pinned signer with no check:
+   * if MetaMask was locked, the selected account changed, or site
+   * permission was revoked after Step 1, eth_sendTransaction from
+   * the circle member failed 4100 silently, no popup, "not
+   * interacting". Now: eth_accounts fast check; if the member is
+   * not authorized, eth_requestAccounts prompts, then the account
+   * picker (wallet_requestPermissions) if a different account is
+   * authorized. The signer NEVER silently changes: the circle
+   * member is fixed on chain, so a mismatch is a clear error
+   * telling the judge to switch back, circle preserved.
+   */
+  private async ensure(forceReauth = false) {
+    const member = this.signerAddress;
+    const hasMember = (a: string[]) => !!member && a.some((x) => x.toLowerCase() === member.toLowerCase());
+    // Provider mismatch heal (18 Dec, faucet pending, no MetaMask
+    // activity): app.js binds the provider it authorized to
+    // window.__ajoEthereum. If that object is not the one this
+    // client cached on an earlier step, the cached signer/SDK sign
+    // through a wallet the judge never approved in the app, so
+    // sends pend there invisibly. Drop the cache (member/session
+    // preserved) and rebuild on the app-selected provider.
+    const shared = window.__ajoEthereum as Eip1193 | undefined;
+    if (shared?.request && this.eth && shared !== this.eth) {
+      this.onStatus(`LIVE: wallet provider changed (${providerLabel(this.eth)} -> ${providerLabel(shared)}); rebuilding signer on the app-connected provider. Circle preserved.`);
+      this.eth = null; this.provider = null; this.sdk = null;
+    }
+    if (!forceReauth && this.sdk && this.provider && this.eth && member) {
+      try {
+        const accounts = (await Promise.race([
+          this.eth.request({ method: "eth_accounts" }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error("eth_accounts timeout")), 5000)),
+        ])) as string[];
+        if (hasMember(accounts)) {
+          await this.ensureChain(this.eth);
+          return { sdk: this.sdk, provider: this.provider, signer: await this.provider.getSigner(member), address: member };
+        }
+      } catch { /* locked / revoked / hung: fall through to re-auth */ }
+    }
+    const eth = (shared?.request ? shared : null) ?? this.eth ?? (await pickEthereum());
+    if (!eth) throw new Error("No injected wallet (MetaMask) found; install/unlock MetaMask, reload, and click Connect wallet");
+    window.__ajoEthereum = eth;
+    let address: string;
+    try {
+      this.onStatus(member
+        ? `LIVE: re-authorizing wallet via ${providerLabel(eth)} — approve in MetaMask (toolbar icon if no popup), member account must stay selected…`
+        : `LIVE: requesting wallet connection via ${providerLabel(eth)} — approve in MetaMask (toolbar icon if no popup)…`);
+      let accounts = await this.requestAccounts(eth);
+      if (member && !hasMember(accounts)) {
+        // Different account authorized: open the picker so the judge
+        // can select/connect the circle member account.
+        try {
+          await eth.request({ method: "wallet_requestPermissions", params: [{ eth_accounts: {} }] });
+          accounts = (await eth.request({ method: "eth_accounts" })) as string[];
+        } catch { /* picker rejected/unsupported: error below names both accounts */ }
+      }
+      if (member && !hasMember(accounts))
+        throw new Error(`MetaMask authorized ${accounts[0] ?? "no account"} but the circle member is ${member}. Switch MetaMask to the member account, click Connect wallet, then click the step again. Circle ${this.ajoAddress || "(not created yet)"} is preserved; do not reload and do not create a new circle`);
+      address = member || accounts[0];
+      await this.ensureChain(eth);
+    } catch (err) { throw walletError(err); }
+    if (this.sdk && this.provider && this.eth === eth) {
+      return { sdk: this.sdk, provider: this.provider, signer: await this.provider.getSigner(address), address };
+    }
+    const provider = new BrowserProvider(eth as never);
+    const signer = await provider.getSigner(address);
     const sdk = new ZamaSDK(createConfig({
-      chains: [bscTestnet], ethereum: window.ethereum as never,
+      chains: [bscTestnet], ethereum: eth as never,
       storage: indexedDBStorage, relayers: { [bscTestnet.id]: web() },
     }));
-    this.provider = provider; this.signerAddress = address; this.sdk = sdk;
+    this.eth = eth; this.provider = provider; this.signerAddress = address; this.sdk = sdk;
     return { sdk, provider, signer, address };
+  }
+  /**
+   * Direct eth_sendTransaction on the app-selected provider
+   * (18 Dec, faucet pending with nothing in MetaMask Activity).
+   * The ethers signer path first makes pre-send RPC calls through
+   * the wallet (nonce, network, fee data): if the wallet's BSC
+   * testnet RPC hangs, the confirmation popup is never reached
+   * and the step pends invisibly. Here MetaMask fills the nonce
+   * and shows the popup immediately; gas/fees are explicit.
+   * One 4100 recovery: 4100 means nothing was sent, so
+   * re-authorizing and retrying once cannot double-submit.
+   * 120s cap: a request pending in a non-popping wallet must fail
+   * loudly with the provider label, not hang the step forever.
+   * If a prompt surfaces after that error, reject it before
+   * retrying so the step cannot double-submit.
+   */
+  private async sendTx(to: string, data: string, gasLimit: bigint) {
+    const attempt = async (): Promise<string> => {
+      const { address } = await this.ensure();
+      const eth = this.eth as Eip1193;
+      this.onStatus(`LIVE: sending via ${providerLabel(eth)} from ${address} — approve in MetaMask (toolbar icon if no popup)…`);
+      const hash = await Promise.race([
+        eth.request({ method: "eth_sendTransaction", params: [{
+          from: address, to, data,
+          gas: "0x" + gasLimit.toString(16),
+          maxFeePerGas: "0x" + GAS.maxFeePerGas.toString(16),
+          maxPriorityFeePerGas: "0x" + GAS.maxPriorityFeePerGas.toString(16),
+        }] }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error(
+          `No wallet response in 120s via ${providerLabel(eth)}: the request is pending in a wallet that did not pop up (nothing in MetaMask Activity means this provider is not the MetaMask you opened, or a prompt is hidden). Click the MetaMask toolbar icon; reject any pending request there BEFORE retrying. If none shows, disable other wallet extensions, restart Chrome, unlock MetaMask, click Connect wallet, then retry the step. Circle preserved; do not create a new circle.`)), 120000)),
+      ]) as string;
+      if (!/^0x[a-fA-F0-9]{64}$/.test(hash ?? "")) throw new Error(`Wallet returned no tx hash (got ${String(hash)})`);
+      return hash;
+    };
+    let hash: string;
+    try { hash = await attempt(); }
+    catch (err) {
+      if (deepCode(err) !== 4100) throw walletError(err);
+      this.onStatus("LIVE: wallet said account not authorized (4100, nothing sent). Re-authorizing — approve in MetaMask…");
+      await this.ensure(true);
+      try { hash = await attempt(); }
+      catch (err2) { throw walletError(err2); }
+    }
+    const eth = this.eth as Eip1193;
+    return { hash, wait: async () => {
+      const deadline = Date.now() + 180000;
+      for (;;) {
+        // Per-poll timeout: a hung wallet RPC must not hang the step
+        // past the deadline check (18 Dec Step 3: tx mined, client
+        // timed out, retry reverted AlreadySubmitted 0x9fbfc589).
+        const receipt = await Promise.race([
+          eth.request({ method: "eth_getTransactionReceipt", params: [hash] }),
+          new Promise((resolve) => setTimeout(() => resolve(null), 10000)),
+        ]) as { status?: string; transactionHash?: string } | null;
+        if (receipt) {
+          if (receipt.status !== "0x1") throw new Error(`Transaction reverted on chain (tx ${hash}); check testnet.bscscan.com`);
+          return { status: 1, hash };
+        }
+        if (Date.now() > deadline)
+          throw new Error(`Tx ${hash} not mined in 180s; check it on testnet.bscscan.com before retrying the step (it may still land)`);
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+    } };
+  }
+  /** Session snapshot for tab-scoped persistence (app.js sessionStorage). */
+  snapshotSession() {
+    return { ajoAddress: this.ajoAddress, tokenAddress: this.tokenAddress,
+      botAddresses: this.botAddresses, sessionToken: this.sessionToken,
+      signerAddress: this.signerAddress, currentRound: this.currentRound,
+      depositPerBot: this.depositPerBot.toString(),
+      roundDuration: this.roundDuration?.toString() ?? null,
+      bondDuration: this.bondDuration?.toString() ?? null,
+      bondDeadline: this.bondDeadline?.toString() ?? null,
+      roundDeadline: this.roundDeadline?.toString() ?? null };
+  }
+  /** Restore a saved session after reload; bot API must not have restarted. */
+  restoreSession(saved: Record<string, unknown>): boolean {
+    const addr = (x: unknown) => typeof x === "string" && /^0x[a-fA-F0-9]{40}$/.test(x) ? x : "";
+    const ajo = addr(saved.ajoAddress), signer = addr(saved.signerAddress);
+    if (!ajo || !signer || typeof saved.sessionToken !== "string" || !saved.sessionToken) return false;
+    this.ajoAddress = ajo; this.signerAddress = signer;
+    this.tokenAddress = addr(saved.tokenAddress) || this.tokenAddress;
+    this.botAddresses = Array.isArray(saved.botAddresses) ? saved.botAddresses.filter((a) => addr(a)) as string[] : [];
+    this.sessionToken = saved.sessionToken;
+    this.currentRound = Number.isInteger(saved.currentRound) ? saved.currentRound as number : 0;
+    const big = (x: unknown) => (typeof x === "string" && /^\d+$/.test(x) ? BigInt(x) : null);
+    this.depositPerBot = big(saved.depositPerBot) ?? 450n;
+    this.roundDuration = big(saved.roundDuration); this.bondDuration = big(saved.bondDuration);
+    this.bondDeadline = big(saved.bondDeadline); this.roundDeadline = big(saved.roundDeadline);
+    return true;
   }
   private async api(path: string, body?: unknown) {
     const r = await fetch(this.apiBase + path, { method: "POST",
@@ -149,29 +394,82 @@ export class LiveBscAjoClient {
   async faucetBond() {
     if (this.tokenMode === "cUSDCMock")
       throw new Error("cUSDCMock faucet/wrap flow is unproven and not wired; use the AjoTestToken faucet path");
-    const { sdk, signer, address } = await this.ensure();
-    const token = new Contract(this.tokenAddress, TOKEN_ABI, signer);
-    const ajo = new Contract(this.ajoAddress, AJO_ABI, signer);
-    this.onStatus("LIVE (1/4): faucetMint…");
-    await (await token.faucetMint(address, this.depositPerBot, { ...GAS, gasLimit: 400_000n })).wait();
+    const { sdk, address } = await this.ensure();
+    this.onStatus("LIVE (1/4): faucetMint — approve in MetaMask…");
+    await (await this.sendTx(this.tokenAddress,
+      new Interface(TOKEN_ABI).encodeFunctionData("faucetMint", [address, this.depositPerBot]), 400_000n)).wait();
     this.onStatus("LIVE (2/4): " + FIRST_ENCRYPT_MESSAGE);
     const enc = await sdk.encrypt({ values: [{ value: this.depositPerBot, type: "euint64" }], contractAddress: this.tokenAddress as never, userAddress: address as never });
-    this.onStatus("LIVE (3/4): confidentialTransferAndCall deposit…");
-    await (await token.confidentialTransferAndCall(this.ajoAddress, enc.encryptedValues[0], enc.inputProof, "0x", { ...GAS, gasLimit: 1_200_000n })).wait();
-    this.onStatus("LIVE (4/4): postBondFromDeposit…");
-    await (await ajo.postBondFromDeposit({ ...GAS, gasLimit: 800_000n })).wait();
+    this.onStatus("LIVE (3/4): confidentialTransferAndCall deposit — approve in MetaMask…");
+    await (await this.sendTx(this.tokenAddress,
+      new Interface(TOKEN_ABI).encodeFunctionData("confidentialTransferAndCall", [this.ajoAddress, enc.encryptedValues[0], enc.inputProof, "0x"]), 1_200_000n)).wait();
+    this.onStatus("LIVE (4/4): postBondFromDeposit — approve in MetaMask…");
+    await (await this.sendTx(this.ajoAddress,
+      new Interface(AJO_ABI).encodeFunctionData("postBondFromDeposit", []), 800_000n)).wait();
     return { bonded: [address, ...this.botAddresses], sample: false };
   }
+  /** On-chain bid state for the judge; null if the read fails/hangs. */
+  private async readBidState(provider: BrowserProvider, address: string) {
+    try {
+      const ajo = new Contract(this.ajoAddress, AJO_ABI, provider);
+      return await Promise.race([
+        (async () => ({
+          round: Number(await ajo.currentRound()),
+          submitted: Boolean(await ajo.submittedThisRound(address)),
+          submissions: Number(await ajo.submissionsThisRound()),
+        }))(),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 15000)),
+      ]);
+    } catch { return null; }
+  }
+  /**
+   * Idempotent Step 3 (18 Dec live Round 0, circle 0x5c8a...6b72):
+   * the first submitFromDeposit MINED (nonce 3, status 1) but the
+   * client timed out waiting, marked nothing done, and retries
+   * reverted AlreadySubmitted() 0x9fbfc589 (nonces 4 and 5) while
+   * bot-bids was never triggered (submissions stayed 1/4). So:
+   * check submittedThisRound BEFORE sending, and re-check after
+   * any timeout/revert; if the bid is already sealed on chain,
+   * skip the wallet tx entirely and just trigger bot-bids (the
+   * server endpoint is idempotent per round). Clicking Step 3
+   * again is then always safe and never burns gas on a duplicate.
+   */
   async submitEntry(bid: number) {
-    const { sdk, signer, address } = await this.ensure();
-    const ajo = new Contract(this.ajoAddress, AJO_ABI, signer);
+    const { sdk, provider, address } = await this.ensure();
+    const recover = async (handle: string) => {
+      this.onStatus(`LIVE: your sealed bid is already on chain for round ${this.currentRound} (recovered, no duplicate tx). Triggering bot counter-bids…`);
+      await this.api(`/api/sessions/${this.ajoAddress}/bot-bids`, { round: this.currentRound });
+      return { handle, entries: 4, sampleAutoCover: false, sample: false, recovered: true };
+    };
+    const pre = await this.readBidState(provider, address);
+    if (pre?.submitted) {
+      this.currentRound = pre.round;
+      return recover("already-sealed-on-chain");
+    }
+    if (pre && pre.round !== this.currentRound)
+      throw new Error(`On-chain round is ${pre.round}, page thinks ${this.currentRound}; hard-refresh to resync from the saved session, do not create a new circle`);
     const enc = await sdk.encrypt({ values: [{ value: BigInt(bid), type: "euint64" }], contractAddress: this.ajoAddress as never, userAddress: address as never });
-    await (await ajo.submitFromDeposit(enc.encryptedValues[0], enc.inputProof, { ...GAS, gasLimit: 1_200_000n })).wait();
+    try {
+      await (await this.sendTx(this.ajoAddress,
+        new Interface(AJO_ABI).encodeFunctionData("submitFromDeposit", [enc.encryptedValues[0], enc.inputProof]), 1_200_000n)).wait();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      // Timeout/revert may mean the tx landed anyway (or an earlier
+      // attempt did). Poll on-chain truth before surfacing failure.
+      if (/timeout|reverted|not mined|no wallet response/i.test(msg)) {
+        for (let i = 0; i < 5; i++) {
+          const st = await this.readBidState(provider, address);
+          if (st?.submitted) { this.currentRound = st.round; return recover(enc.encryptedValues[0]); }
+          await new Promise((r) => setTimeout(r, 3000));
+        }
+      }
+      throw err;
+    }
     await this.api(`/api/sessions/${this.ajoAddress}/bot-bids`, { round: this.currentRound });
-    return { handle: enc.encryptedValues[0], entries: 4, sampleAutoCover: false, sample: false };
+    return { handle: enc.encryptedValues[0], entries: 4, sampleAutoCover: false, sample: false, recovered: false };
   }
   async settleRound() {
-    const { sdk, provider, signer } = await this.ensure();
+    const { sdk, provider } = await this.ensure();
     const round = this.currentRound;
     const settled = await this.api(`/api/sessions/${this.ajoAddress}/settle`);
     const ajo = new Contract(this.ajoAddress, AJO_ABI, provider);
@@ -191,13 +489,12 @@ export class LiveBscAjoClient {
     try {
       potFullVerified = (await ajo.potFullVerified(round)) as boolean;
       if (!potFullVerified) {
-        const ajoWrite = new Contract(this.ajoAddress, AJO_ABI, signer);
-        const tx = await ajoWrite.verifyPotFull(
-          round,
-          assertHexBytes(pub.abiEncodedClearValues, "abiEncodedClearValues"),
-          assertHexBytes(pub.decryptionProof, "decryptionProof"),
-          { ...GAS, gasLimit: GAS_LIMITS.verifyPotFull },
-        );
+        const tx = await this.sendTx(this.ajoAddress,
+          new Interface(AJO_ABI).encodeFunctionData("verifyPotFull", [
+            round,
+            assertHexBytes(pub.abiEncodedClearValues, "abiEncodedClearValues"),
+            assertHexBytes(pub.decryptionProof, "decryptionProof"),
+          ]), GAS_LIMITS.verifyPotFull);
         const receipt = await tx.wait();
         if (!receipt || receipt.status !== 1) throw new Error(`verifyPotFull reverted (tx ${tx.hash})`);
         verifyTxHash = tx.hash;
@@ -232,9 +529,9 @@ export class LiveBscAjoClient {
   }
   /** v2: anyone may expire a stalled bonding phase after bondDeadline. */
   async expireBonding() {
-    const { signer } = await this.ensure();
-    const ajo = new Contract(this.ajoAddress, AJO_ABI, signer);
-    const tx = await ajo.expireBonding({ ...GAS, gasLimit: GAS_LIMITS.expireBonding });
+    await this.ensure();
+    const tx = await this.sendTx(this.ajoAddress,
+      new Interface(AJO_ABI).encodeFunctionData("expireBonding", []), GAS_LIMITS.expireBonding);
     const receipt = await tx.wait();
     if (!receipt || receipt.status !== 1) throw new Error(`expireBonding reverted (tx ${tx.hash})`);
     return { expired: true, txHash: tx.hash, sample: false };
@@ -262,14 +559,14 @@ export class LiveBscAjoClient {
   async grantStandingProof(verifier: string) {
     if (!/^0x[a-fA-F0-9]{40}$/.test(verifier) || /^0x0{40}$/.test(verifier))
       throw new Error("verifier must be a non-zero address");
-    const { provider, signer } = await this.ensure();
+    const { provider } = await this.ensure();
     const ajoRead = new Contract(this.ajoAddress, AJO_ABI, provider);
     const phase = Number(await ajoRead.phase());
     if (phase !== 3)
       throw new Error(`standing proof can only be granted after the cycle completes (phase=${phase})`);
     this.onStatus("LIVE: granting PERMANENT cleanStanding read (one bit, irrevocable)…");
-    const ajo = new Contract(this.ajoAddress, AJO_ABI, signer);
-    const tx = await ajo.grantStandingProof(verifier, { ...GAS, gasLimit: GAS_LIMITS.grantStandingProof });
+    const tx = await this.sendTx(this.ajoAddress,
+      new Interface(AJO_ABI).encodeFunctionData("grantStandingProof", [verifier]), GAS_LIMITS.grantStandingProof);
     const receipt = await tx.wait();
     if (!receipt || receipt.status !== 1) throw new Error(`grantStandingProof reverted (tx ${tx.hash})`);
     return { granted: true, verifier, txHash: tx.hash, permanent: true, sample: false };

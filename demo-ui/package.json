@@ -8,7 +8,7 @@
   "scripts": {
     "serve": "node e2e/serve-demo.mjs",
     "test:e2e": "playwright test",
-    "build:live": "NODE_PATH=$PWD/../bot-runner/node_modules ../bot-runner/node_modules/.bin/esbuild live-client.src.ts --bundle --format=iife --platform=browser --external:node:* --outfile=live-sdk.bundle.js --log-level=warning"
+    "build:live": "NODE_PATH=$PWD/../bot-runner/node_modules ../bot-runner/node_modules/.bin/esbuild live-client.src.ts --bundle --format=iife --platform=browser --external:node:* --define:import.meta.url=window.location.href --outfile=live-sdk.bundle.js --log-level=warning && cp ../bot-runner/node_modules/@zama-fhe/sdk/dist/esm/encrypt.worker.js encrypt.worker.js"
   },
   "version": "0.1.0"
 }

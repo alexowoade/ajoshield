@@ -95,7 +95,11 @@ contract AjoTestToken is ZamaBscConfig {
         transferred = _transfer(msg.sender, to, FHE.fromExternal(encryptedAmount, inputProof));
         if (to.code.length > 0) {
             FHE.allowTransient(transferred, to);
-            IERC7984Receiver(to).onConfidentialTransferReceived(msg.sender, msg.sender, transferred, data);
+            ebool ok = IERC7984Receiver(to).onConfidentialTransferReceived(msg.sender, msg.sender, transferred, data);
+            // Mirror OZ ERC7984Upgradeable: token evaluates receiver's ebool for refund
+            euint64 refund = _transfer(to, msg.sender, FHE.select(ok, FHE.asEuint64(0), transferred));
+            transferred = FHE.sub(transferred, refund);
+            FHE.allowTransient(transferred, msg.sender);
         }
     }
 

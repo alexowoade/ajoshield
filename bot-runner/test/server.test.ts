@@ -11,6 +11,7 @@ void describe("Judge API server",()=>{
   let server:Server,base="",createCalls=0,bidCalls=0,settleCalls=0,botGas=50_000_000_000_000_000n,token="";
   before(async()=>{
     server=createJudgeApiServer({tokenAddress:TOKEN,balanceReader:{getBalance:async()=>botGas},
+      balanceCacheMs:0,balanceStaleMs:0, // fail-closed semantics, no cache masking
       roundReader:async()=>0,
       sessionDurations:{roundDuration:86400n,bondDuration:86400n},
       deadlineReader:async()=>({bondDeadline:111n,roundDeadline:222n}),
@@ -57,5 +58,62 @@ void describe("Judge API server",()=>{
     const sj=await s.json() as Record<string,unknown>;
     assert.equal(sj.roundSettled,true); assert.equal("winner" in sj,false); assert.equal(settleCalls,1);
     assert.equal(sj.settleTxHash,"0xsettle"); assert.equal(sj.roundDeadline,"222"); // refreshed post-settle
+  });
+});
+
+void describe("health balance cache (flaky RPC must not 503 funded bots)",()=>{
+  const runner={botAddresses:BOTS,
+    async createJudgeSession({judgeAddress}:{judgeAddress:string}){return{ajoAddress:AJO,judgeAddress,botAddresses:BOTS,contributionTarget:100n,bondTarget:50n,depositPerBot:450n,roundDuration:86400n,bondDuration:86400n};},
+    async botSubmitRoundFromDeposit(){},async settleRound(){return{txHash:"0xsettle"};}};
+  async function boot(reader:{getBalance(a:string):Promise<bigint>},extra:Record<string,unknown>={}){
+    const s=createJudgeApiServer({tokenAddress:TOKEN,balanceReader:reader,runner,...extra});
+    await new Promise<void>(r=>s.listen(0,"127.0.0.1",r));
+    return{s,base:`http://127.0.0.1:${(s.address() as AddressInfo).port}`};
+  }
+  const close=(s:Server)=>new Promise<void>(r=>s.close(()=>r()));
+  void it("caches: second health does no new RPC reads",async()=>{
+    let reads=0;
+    const{s,base}=await boot({getBalance:async()=>{reads++;return 50_000_000_000_000_000n;}});
+    try{
+      assert.equal((await fetch(base+"/api/health")).status,200);
+      const afterFirst=reads; assert.equal(afterFirst,3);
+      const h=await fetch(base+"/api/health"); assert.equal(h.status,200);
+      const hj=await h.json() as Record<string,unknown>;
+      assert.equal(reads,afterFirst); // served from cache
+      assert.equal(hj.balancesStale,false);
+    }finally{await close(s);}
+  });
+  void it("stale-while-revalidate: RPC dies after warm cache, health stays 200 flagged stale",async()=>{
+    let down=false;
+    const{s,base}=await boot({getBalance:async()=>{if(down)throw new Error("request timeout (code=TIMEOUT)");return 50_000_000_000_000_000n;}},
+      {balanceCacheMs:10,balanceStaleMs:60_000,balanceAttempts:1});
+    try{
+      assert.equal((await fetch(base+"/api/health")).status,200);
+      down=true;
+      await new Promise(r=>setTimeout(r,25)); // cache now stale
+      const h=await fetch(base+"/api/health"); assert.equal(h.status,200);
+      const hj=await h.json() as Record<string,unknown>;
+      assert.equal(hj.balancesStale,true);
+      assert.ok(Number(hj.balanceAgeMs)>=10);
+    }finally{await close(s);}
+  });
+  void it("cold cache + dead RPC fails closed 503; retry recovers when RPC returns",async()=>{
+    let failures=99;
+    const{s,base}=await boot({getBalance:async()=>{if(failures-->0)throw new Error("request timeout (code=TIMEOUT)");return 50_000_000_000_000_000n;}},
+      {balanceAttempts:2});
+    try{
+      assert.equal((await fetch(base+"/api/health")).status,503);
+      failures=3; // one full failing wave, retry wave succeeds
+      assert.equal((await fetch(base+"/api/health")).status,200);
+    }finally{await close(s);}
+  });
+  void it("per-attempt timeout: hung read does not hang health",async()=>{
+    const{s,base}=await boot({getBalance:()=>new Promise<bigint>(()=>{})},
+      {balanceAttempts:1,balanceTimeoutMs:50});
+    try{
+      const t0=Date.now();
+      assert.equal((await fetch(base+"/api/health")).status,503);
+      assert.ok(Date.now()-t0<2_000,"health must fail fast, not hang on RPC");
+    }finally{await close(s);}
   });
 });

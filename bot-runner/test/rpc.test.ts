@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { GAS_LIMITS, BSC_TESTNET_GAS } from "../src/runner.js";
 import { MIN_BOT1_WEI } from "../src/liveRound.js";
 import {
+  createBalanceReader,
   DEFAULT_RPC_URLS,
   pickRpcUrl,
   probeRpc,
@@ -83,6 +84,24 @@ void describe("rpc selection", () => {
       retryRead("y", async () => { throw new Error("down"); }, 2, async () => {}),
       /failed after 2 attempts/,
     );
+  });
+
+  it("balance reader rotates endpoint on failure, sticks on success", async () => {
+    const seen: string[] = [];
+    const reader = createBalanceReader(["https://dead.test", "https://good.test"], {
+      providerFactory: (url) => ({
+        getBalance: async () => {
+          seen.push(url);
+          if (url.includes("dead")) throw new Error("request timeout (code=TIMEOUT)");
+          return 123n;
+        },
+      }),
+    });
+    await assert.rejects(reader.getBalance("0xabc"), /TIMEOUT/);
+    assert.equal(reader.currentUrl(), "https://good.test"); // advanced
+    assert.equal(await reader.getBalance("0xabc"), 123n); // retry lands on good
+    assert.equal(await reader.getBalance("0xabc"), 123n); // sticks
+    assert.deepEqual(seen, ["https://dead.test", "https://good.test", "https://good.test"]);
   });
 
   it("deploy limit covers unoptimized artifact and bot1 upfront", () => {

@@ -148,6 +148,8 @@ test.describe("AjoShield walletless demo mode", () => {
     );
     expect(hasEthereum).toBe(false);
     await expect(page.getByTestId(ID.demoBadge)).toBeVisible();
+    await expect(page.getByTestId(ID.demoBadge)).toContainText(/DEMO MODE/i);
+    await expect(page.getByTestId(ID.createCircleBtn)).toContainText("(demo)");
 
     // 2. Status bars render explicit idle labels, never blank boxes.
     const statusBars = page.getByTestId(ID.statusBar);
@@ -260,8 +262,20 @@ test.describe("AjoShield walletless demo mode", () => {
   }) => {
     const errors = await prepareWalletlessPage(page);
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/");
+    const response = await page.goto("/");
     await page.waitForLoadState("networkidle");
+    // Live Mode load-test precondition: the static server (and the
+    // deployed _headers) must cross-origin-isolate the page so the
+    // Zama WASM can use SharedArrayBuffer/workers.
+    const headers = response?.headers() ?? {};
+    expect(headers["cross-origin-opener-policy"]).toBe("same-origin");
+    expect(headers["cross-origin-embedder-policy"]).toBe("credentialless");
+    expect(headers["content-security-policy"]).toContain("wasm-unsafe-eval");
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { crossOriginIsolated?: boolean }).crossOriginIsolated,
+      ),
+    ).toBe(true);
 
     const xray = page.getByTestId(ID.xrayPanel);
     await expect(xray).toBeVisible();
