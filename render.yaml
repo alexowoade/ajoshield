@@ -1,0 +1,31 @@
+# AjoShield bot API on Render (free web service; sleeps when idle).
+# Secrets are NOT in this file: add BOT_KEYSTORE_PASSWORD as a secret
+# env var and bot1/bot2/bot3 as Secret Files in the Render dashboard.
+services:
+  - type: web
+    name: ajoshield-bot-api
+    runtime: node
+    plan: free
+    rootDir: bot-runner
+    buildCommand: npm ci
+    startCommand: npm run server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: HOST
+        value: 0.0.0.0
+      - key: BOT_KEYSTORE_DIR
+        value: /etc/secrets
+      - key: BOT_SHARED_PASSWORD
+        value: "1"
+      - key: BOT_KEYSTORE_PASSWORD
+        sync: false
+      - key: AJO_TOKEN_ADDRESS
+        value: "0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B"
+      - key: AJO_FACTORY_ADDRESS
+        value: "0x24098cA238b85DE74c96a05729DF6d26b76140C0"
+      - key: CORS_ORIGIN
+        value: https://ajoshield.pages.dev
+      - key: TRUST_PROXY
+        value: "true"

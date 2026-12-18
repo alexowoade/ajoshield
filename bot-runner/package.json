@@ -2,7 +2,7 @@
   "name": "ajoshield-bot-runner",
   "version": "0.1.0",
   "private": true,
-  "description": "Keystore-only bot runner for AjoShield fresh-circle-per-judge sessions. No .env secrets.",
+  "description": "Bot runner for AjoShield fresh-circle-per-judge sessions. Local TTY unlock; hosted unlock via BOT_KEYSTORE_PASSWORD secret env.",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -20,8 +20,7 @@
     "live-cycle": "tsx src/liveCycleSmoke.ts",
     "live-cycle-resume": "AJO_RESUME_AJO=0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937 AJO_RESUME_CIRCLE_ID=1 tsx src/liveCycleSmoke.ts",
     "live-bond-expiry": "tsx src/liveBondExpirySmoke.ts",
-    "live-canonical": "tsx src/liveCanonicalSmoke.ts",
-    "live-canonical-resume": "tsx src/liveCanonicalWithdrawResume.ts"
+    "live-canonical": "tsx src/liveCanonicalSmoke.ts"
   },
   "dependencies": {
     "@zama-fhe/sdk": "3.9.2",

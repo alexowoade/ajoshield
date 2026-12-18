@@ -3,9 +3,11 @@
  *
  * Bot private keys live exclusively inside encrypted Ethereum V3 JSON
  * keystore files (Foundry's ~/.foundry/keystores/<name> by default).
- * Passwords are prompted on a masked TTY and wallets are decrypted in
- * process memory only. Nothing secret is read from .env, argv, or disk
- * in plaintext, and no password or key is ever logged.
+ * Locally, passwords are prompted on a masked TTY. On a hosted bot API
+ * (Render), the shared bot password may instead come from the host's
+ * secret environment variable BOT_KEYSTORE_PASSWORD; it is read only
+ * by loadBotKeystores, never for a judge/deployer keystore, and never
+ * logged. Wallets are decrypted in process memory only.
  */
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -24,8 +26,8 @@ export type PasswordPrompt = (label: string) => Promise<string>;
 
 /**
  * Prompt for a password on a TTY without echoing characters.
- * Rejects when stdin is not a TTY, so a password can never be piped in
- * from a file or environment by accident.
+ * Rejects when stdin is not a TTY, so local unlock stays interactive;
+ * hosted unlock uses BOT_KEYSTORE_PASSWORD explicitly (below).
  */
 export function promptHidden(label: string): Promise<string> {
   if (!process.stdin.isTTY) {
@@ -85,6 +87,13 @@ export interface LoadBotKeystoresOptions {
   keystoreDir?: string;
   /** Prompt once and reuse for all three keystores. */
   sharedPassword?: boolean;
+  /**
+   * Explicit shared password (hosted bot API / tests). When set, no
+   * TTY prompt happens. loadBotKeystores fills this from the
+   * BOT_KEYSTORE_PASSWORD secret env var when present; plain
+   * loadKeystores (judge/deployer) never reads that env var.
+   */
+  password?: string;
   /** Injectable for tests; defaults to the masked TTY prompt. */
   prompt?: PasswordPrompt;
 }
@@ -102,9 +111,11 @@ export async function loadKeystores(
 ): Promise<LoadedBot[]> {
   const dir = options.keystoreDir ?? defaultKeystoreDir();
   const prompt = options.prompt ?? promptHidden;
-  const sharedPwd = options.sharedPassword
-    ? await prompt("Enter shared password for bot keystores: ")
-    : null;
+  const sharedPwd =
+    options.password ??
+    (options.sharedPassword
+      ? await prompt("Enter shared password for bot keystores: ")
+      : null);
 
   const loaded: LoadedBot[] = [];
   for (const name of names) {
@@ -126,7 +137,11 @@ export async function loadBotKeystores(
   botNames: readonly [string, string, string] = ["bot1", "bot2", "bot3"],
   options: LoadBotKeystoresOptions = {},
 ): Promise<[LoadedBot, LoadedBot, LoadedBot]> {
-  return (await loadKeystores(provider, botNames, options)) as [
+  // Hosted fallback (Render secret env). Empty string counts as unset,
+  // so local runs keep the masked TTY prompt exactly as before.
+  const envPassword = process.env.BOT_KEYSTORE_PASSWORD;
+  const password = options.password ?? (envPassword ? envPassword : undefined);
+  return (await loadKeystores(provider, botNames, { ...options, password })) as [
     LoadedBot,
     LoadedBot,
     LoadedBot,

@@ -47,3 +47,7 @@ npm-debug.log*
 lcov.info
 *.zip
 APPLY.txt
+
+# Public bot artifacts are committed (ABI+bytecode only) for Render.
+!bot-runner/artifacts/
+!bot-runner/artifacts/**

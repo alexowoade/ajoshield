@@ -9,6 +9,7 @@ import {
   DEFAULT_ROUND_DURATION_SEC,
   GAS_LIMITS,
   buildCreateCircleArgs,
+  artifactPathCandidates,
   loadArtifacts,
   parseDurationEnv,
   parseFactoryCircleCreated,
@@ -338,8 +339,10 @@ void describe("AjoBotRunner", () => {
     );
   });
 
-  void it("loads real ABIs from Hardhat artifacts with the real function surface", async () => {
+  void it("loads real ABIs from committed bot-runner artifacts with the real function surface", async () => {
     const artifacts = await loadArtifacts();
+    assert.match(artifactPathCandidates()[0].ajo, /bot-runner[/\\]artifacts[/\\]AjoShield\.json$/);
+    assert.ok(artifacts.factoryAbi, "bundled factory artifact present for Render");
     const names = (abi: unknown) =>
       new Set(
         (abi as { type?: string; name?: string }[])

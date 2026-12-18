@@ -120,3 +120,17 @@ in the judge browser.
   `0xf142594bfecf7f8879910c0cfab6c1a0f42128cf803c9111f655ffab6f802210`,
   recovered exactly 120/120 (see LIVE-ROUND.md). Browser bundle: `cd ../demo-ui && npm run build:live`
   builds 11MB IIFE, NOT load-tested; WASM/worker + COOP/COEP check pending.
+
+## Render hosting (bot API)
+
+`render.yaml` at repo root: free web service, root `bot-runner`,
+build `npm ci`, start `npm run server`, health `/api/health`.
+Public artifacts load from committed `bot-runner/artifacts/`
+(ABI+bytecode only), no Hardhat compile on the host.
+Secrets, entered only in the Render dashboard, never in repo/chat:
+Secret Files `bot1`, `bot2`, `bot3` (contents of the V3 keystores,
+mounted at `/etc/secrets`) and env `BOT_KEYSTORE_PASSWORD`.
+Local runs ignore that env when unset/empty and keep the masked TTY
+prompt; it never unlocks judge/deployer keystores.
+Free service sleeps when idle; first request wakes it (~1 min) plus
+FHE warm-up, so wake `/api/health` before judging.

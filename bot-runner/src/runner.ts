@@ -376,38 +376,79 @@ const REQUIRED_AJO_FNS = [
 ];
 const REQUIRED_TOKEN_FNS = ["faucetMint", "confidentialTransferAndCall"];
 
-function artifactPaths(): { ajo: string; token: string } {
-  // bot-runner/src/runner.ts -> ../../artifacts/... (Hardhat artifacts).
+export interface ArtifactPaths { ajo: string; token: string; factory: string; }
+
+/**
+ * Public artifacts committed under bot-runner/artifacts/ (ABI +
+ * bytecode only) so a hosted bot API (Render) needs no Hardhat
+ * compile and no repo-root artifacts/ (gitignored). Local fallback:
+ * Hardhat artifacts at repo root after `npm run compile`.
+ */
+export function artifactPathCandidates(): ArtifactPaths[] {
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const root = path.resolve(here, "..", "..");
-  return {
-    ajo: path.join(root, "artifacts", "contracts", "AjoShield.sol", "AjoShield.json"),
-    token: path.join(root, "artifacts", "contracts", "AjoTestToken.sol", "AjoTestToken.json"),
-  };
+  const botRoot = path.resolve(here, "..");
+  const repoRoot = path.resolve(here, "..", "..");
+  return [
+    {
+      ajo: path.join(botRoot, "artifacts", "AjoShield.json"),
+      token: path.join(botRoot, "artifacts", "AjoTestToken.json"),
+      factory: path.join(botRoot, "artifacts", "AjoShieldFactory.json"),
+    },
+    {
+      ajo: path.join(repoRoot, "artifacts", "contracts", "AjoShield.sol", "AjoShield.json"),
+      token: path.join(repoRoot, "artifacts", "contracts", "AjoTestToken.sol", "AjoTestToken.json"),
+      factory: path.join(repoRoot, "artifacts", "contracts", "AjoShieldFactory.sol", "AjoShieldFactory.json"),
+    },
+  ];
+}
+
+async function firstReadable(candidates: ArtifactPaths[]): Promise<ArtifactPaths> {
+  for (const c of candidates) {
+    try {
+      await Promise.all([fs.access(c.ajo), fs.access(c.token)]);
+      return c;
+    } catch { /* try next candidate */ }
+  }
+  throw new Error(
+    "AjoShield artifacts not found in bot-runner/artifacts/ or repo-root artifacts/. " +
+      'Run "npm run compile" in the repo root, or restore bot-runner/artifacts/.',
+  );
+}
+
+function assertArtifactShape(name: string, parsed: unknown): { abi: InterfaceAbi; bytecode: string } {
+  const a = parsed as { abi?: unknown; bytecode?: unknown };
+  if (!Array.isArray(a.abi)) throw new Error(`${name} artifact has no ABI array; restore bot-runner/artifacts/.`);
+  if (typeof a.bytecode !== "string" || !/^0x[0-9a-fA-F]*$/.test(a.bytecode)) {
+    throw new Error(`${name} artifact bytecode is not hex; restore bot-runner/artifacts/.`);
+  }
+  return { abi: a.abi as InterfaceAbi, bytecode: a.bytecode };
 }
 
 /**
- * Load ABIs (+ AjoShield bytecode for fresh deployments) from the
- * Hardhat artifacts. Run `npm run compile` in the repo root first if
- * artifacts are missing (they are gitignored).
+ * Load ABIs (+ bytecode for fresh deployments). Prefers the committed
+ * public artifacts in bot-runner/artifacts/; falls back to Hardhat
+ * artifacts at repo root. Explicit paths (tests) are used as given.
  */
 export async function loadArtifacts(
-  paths: { ajo: string; token: string } = artifactPaths(),
+  paths?: { ajo: string; token: string; factory?: string },
 ): Promise<AjoArtifacts> {
+  const resolved: ArtifactPaths = paths
+    ? { factory: path.join(path.dirname(paths.ajo), "AjoShieldFactory.json"), ...paths }
+    : await firstReadable(artifactPathCandidates());
   let ajoRaw: string;
   let tokenRaw: string;
   try {
     [ajoRaw, tokenRaw] = await Promise.all([
-      fs.readFile(paths.ajo, "utf8"),
-      fs.readFile(paths.token, "utf8"),
+      fs.readFile(resolved.ajo, "utf8"),
+      fs.readFile(resolved.token, "utf8"),
     ]);
   } catch {
     throw new Error(
-      `Hardhat artifacts not found under artifacts/. Run "npm run compile" in the repo root first.`,
+      "AjoShield artifacts not readable. Restore bot-runner/artifacts/ or run \"npm run compile\" in the repo root.",
     );
   }
-  const ajo = JSON.parse(ajoRaw) as { abi: InterfaceAbi; bytecode: string };
-  const token = JSON.parse(tokenRaw) as { abi: InterfaceAbi };
+  const ajo = assertArtifactShape("AjoShield", JSON.parse(ajoRaw) as unknown);
+  const token = assertArtifactShape("AjoTestToken", JSON.parse(tokenRaw) as unknown);
   const fnNames = (abi: InterfaceAbi) =>
     new Set(
       (abi as { type?: string; name?: string }[])
@@ -432,16 +473,13 @@ export async function loadArtifacts(
         `Fresh deploys will cost ~5.07M gas instead of ~2.55M. Run "npm run compile" in the repo root (optimizer now on) before live sessions.`,
     );
   }
-  // Optional v2 factory artifact: absence is normal, never an error.
+  // Optional factory artifact beside the resolved ajo/token pair:
+  // absence is normal, never an error.
   let factory: { factoryAbi: InterfaceAbi; factoryBytecode: string } | undefined;
   try {
-    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-    const raw = await fs.readFile(
-      path.join(root, "artifacts", "contracts", "AjoShieldFactory.sol", "AjoShieldFactory.json"),
-      "utf8",
-    );
-    const parsed = JSON.parse(raw) as { abi: InterfaceAbi; bytecode: string };
-    if (parsed.bytecode && parsed.bytecode !== "0x") {
+    const raw = await fs.readFile(resolved.factory, "utf8");
+    const parsed = assertArtifactShape("AjoShieldFactory", JSON.parse(raw) as unknown);
+    if (parsed.bytecode !== "0x") {
       factory = { factoryAbi: parsed.abi, factoryBytecode: parsed.bytecode };
     }
   } catch {
@@ -1063,7 +1101,8 @@ async function main(): Promise<void> {
     return;
   }
 
-  // Public config only. Never put a key or password in the environment.
+  // Public config here; the only secret env is BOT_KEYSTORE_PASSWORD
+  // on the hosted bot API (Render), read inside loadBotKeystores.
   const rpcUrl = await pickRpcUrl(resolveRpcUrls(), { log: console.log });
   const tokenAddress = process.env.AJO_TOKEN_ADDRESS ?? "";
   if (!tokenAddress) {

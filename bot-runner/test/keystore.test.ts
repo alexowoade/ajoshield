@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { JsonRpcProvider, Wallet } from "ethers";
-import { loadBotKeystores } from "../src/keystore.js";
+import { loadBotKeystores, loadKeystores } from "../src/keystore.js";
 
 // Test-only throwaway wallets, generated in-process. No real keys.
 async function makeKeystoreDir(password: string, duplicate = false) {
@@ -38,6 +38,64 @@ void describe("loadBotKeystores", () => {
     );
     assert.equal(new Set(bots.map((b) => b.address)).size, 3);
     await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  void it("hosted: BOT_KEYSTORE_PASSWORD unlocks with no TTY prompt", async () => {
+    const { dir, wallets } = await makeKeystoreDir("env-password");
+    const provider = new JsonRpcProvider("http://127.0.0.1:9", 97, { staticNetwork: true });
+    const prev = process.env.BOT_KEYSTORE_PASSWORD;
+    process.env.BOT_KEYSTORE_PASSWORD = "env-password";
+    try {
+      const bots = await loadBotKeystores(provider, ["bot1", "bot2", "bot3"], {
+        keystoreDir: dir,
+        sharedPassword: true,
+        prompt: async () => { throw new Error("prompt must not run when env password set"); },
+      });
+      assert.deepEqual(bots.map((b) => b.address), wallets.map((w) => w.address));
+    } finally {
+      if (prev === undefined) delete process.env.BOT_KEYSTORE_PASSWORD;
+      else process.env.BOT_KEYSTORE_PASSWORD = prev;
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  void it("empty BOT_KEYSTORE_PASSWORD falls back to the TTY prompt", async () => {
+    const { dir } = await makeKeystoreDir("test-password");
+    const provider = new JsonRpcProvider("http://127.0.0.1:9", 97, { staticNetwork: true });
+    const prev = process.env.BOT_KEYSTORE_PASSWORD;
+    process.env.BOT_KEYSTORE_PASSWORD = "";
+    try {
+      let prompts = 0;
+      await loadBotKeystores(provider, ["bot1", "bot2", "bot3"], {
+        keystoreDir: dir,
+        sharedPassword: true,
+        prompt: async () => { prompts++; return "test-password"; },
+      });
+      assert.equal(prompts, 1);
+    } finally {
+      if (prev === undefined) delete process.env.BOT_KEYSTORE_PASSWORD;
+      else process.env.BOT_KEYSTORE_PASSWORD = prev;
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  void it("env password never unlocks a judge/deployer keystore", async () => {
+    const { dir } = await makeKeystoreDir("env-password");
+    const provider = new JsonRpcProvider("http://127.0.0.1:9", 97, { staticNetwork: true });
+    const prev = process.env.BOT_KEYSTORE_PASSWORD;
+    process.env.BOT_KEYSTORE_PASSWORD = "env-password";
+    try {
+      let prompts = 0;
+      await loadKeystores(provider, ["bot1"], {
+        keystoreDir: dir,
+        prompt: async () => { prompts++; return "env-password"; },
+      });
+      assert.equal(prompts, 1);
+    } finally {
+      if (prev === undefined) delete process.env.BOT_KEYSTORE_PASSWORD;
+      else process.env.BOT_KEYSTORE_PASSWORD = prev;
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   void it("rejects duplicate bot addresses", async () => {
