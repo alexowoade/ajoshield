@@ -25,8 +25,24 @@ void describe("Judge API server",()=>{
     base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
   after(async()=>{await new Promise<void>(r=>server.close(()=>r()));});
-  const post=(path:string,body?:unknown,headers:Record<string,string>={})=>fetch(base+path,{method:"POST",
+  const rawPost=(path:string,body?:unknown,headers:Record<string,string>={})=>fetch(base+path,{method:"POST",
     headers:{"Content-Type":"application/json",...headers},body:body?JSON.stringify(body):undefined});
+  // Long work returns 202+jobId (Cloudflare 524 guard); poll to result,
+  // preserving the original status semantics (201 create, 200 dedupe).
+  const post=async(path:string,body?:unknown,headers:Record<string,string>={})=>{
+    const r=await rawPost(path,body,headers);
+    if(r.status!==202)return r;
+    const j=await r.json() as Record<string,unknown>;
+    const token=String(j.sessionToken??headers["x-session-token"]??"");
+    for(let i=0;i<200;i++){
+      const pr=await fetch(`${base}/api/jobs/${j.jobId}`,{headers:{"x-session-token":token}});
+      if(pr.status===202){await new Promise(res=>setTimeout(res,10));continue;}
+      const pj=await pr.json() as Record<string,unknown>;
+      const status=pr.ok?(path==="/api/sessions"?(j.deduplicated?200:201):200):pr.status;
+      return new Response(JSON.stringify(pr.ok?pj.result:pj),{status,headers:{"Content-Type":"application/json"}});
+    }
+    throw new Error("job poll timeout");
+  };
   void it("health fails closed when bots low",async()=>{
     const h=await fetch(base+"/api/health"); assert.equal(h.status,200);
     const hj=await h.json() as Record<string,unknown>;

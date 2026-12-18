@@ -368,7 +368,21 @@ export class LiveBscAjoClient {
       body: body ? JSON.stringify(body) : undefined });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error ?? `Bot API error (${r.status})`);
-    return j;
+    if (r.status !== 202 || !j.jobId) return j;
+    // Long FHE work runs as a server job; poll so Cloudflare proxy
+    // never holds one request open long enough to 524.
+    const token = j.sessionToken || this.sessionToken;
+    const deadline = Date.now() + 600_000;
+    while (Date.now() < deadline) {
+      await new Promise((res) => setTimeout(res, 3000));
+      const pr = await fetch(`${this.apiBase}/api/jobs/${j.jobId}`, {
+        headers: { "x-session-token": token } });
+      const pj = await pr.json().catch(() => ({}));
+      if (pr.status === 202) continue;
+      if (!pr.ok) throw new Error(pj.error ?? `Bot API error (${pr.status})`);
+      return pj.result;
+    }
+    throw new Error("Bot API job timed out after 10 minutes; do not create a new circle, check chain first");
   }
   async createCircle() {
     const { address } = await this.ensure();

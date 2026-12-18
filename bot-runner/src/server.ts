@@ -80,7 +80,18 @@ export function createJudgeApiServer(deps:ServerDeps):Server&{warmBalances():Pro
   const limiter=deps.limiter??new SessionRateLimiter({windowMs:3600_000,maxPerIp:5,maxPerWallet:2,maxGlobal:20});
   const botSet=new Set(deps.runner.botAddresses.map(a=>a.toLowerCase()));
   const sessions=new Map<string,Stored>();
-  const inFlightByWallet=new Map<string,Promise<JudgeSession>>();
+  const inFlightByWallet=new Map<string,{jobId:string;token:string}>();
+  // Cloudflare proxy times out ~100s (524) while FHE create/bids/settle
+  // can take longer. Long POSTs return 202 + jobId; client polls GET.
+  interface Job{token:string;status:"running"|"done"|"failed";result?:unknown;error?:string;createdAt:number}
+  const jobs=new Map<string,Job>();
+  function startJob(token:string,work:()=>Promise<unknown>):string{
+    const jobId=randomBytes(16).toString("hex");
+    const job:Job={token,status:"running",createdAt:Date.now()};jobs.set(jobId,job);
+    void work().then(result=>{job.status="done";job.result=result;})
+      .catch(e=>{job.status="failed";job.error=e instanceof Error?e.message:String(e);});
+    return jobId;
+  }
   // Bot balances are cached per bot: a health check must not do 3
   // fresh RPC reads every time. 18 Dec 2026 the boot-picked seed
   // node went slow, every getBalance timed out, and /api/health
@@ -153,33 +164,45 @@ export function createJudgeApiServer(deps:ServerDeps):Server&{warmBalances():Pro
           bondDuration:deps.sessionDurations?deps.sessionDurations.bondDuration.toString():null},cors);}
         catch(e){send(res,503,{ok:false,error:e instanceof Error?e.message:String(e)},cors);} return;
       }
+      const jm=/^\/api\/jobs\/([0-9a-f]{32})$/.exec(pathname);
+      if(method==="GET"&&jm){
+        const job=jobs.get(jm[1]);
+        if(!job){send(res,404,{error:"Unknown job"},cors);return;}
+        const h=req.headers["x-session-token"];
+        if(typeof h!=="string"||h.length!==job.token.length||!timingSafeEqual(Buffer.from(h),Buffer.from(job.token))){
+          send(res,403,{error:"Missing or wrong x-session-token"},cors);return;}
+        if(job.status==="running"){send(res,202,{status:"running"},cors);return;}
+        if(job.status==="failed"){send(res,502,{status:"failed",error:job.error},cors);return;}
+        send(res,200,{status:"done",result:job.result},cors);return;
+      }
       if(method==="POST"&&pathname==="/api/sessions"){
         const body=await readJson(req); const raw=body.judgeAddress;
         if(typeof raw!=="string"||!isAddress(raw)){send(res,400,{error:"Invalid or missing judgeAddress"},cors);return;}
         const judgeAddress=getAddress(raw), walletKey=judgeAddress.toLowerCase();
         if(botSet.has(walletKey)){send(res,400,{error:"judgeAddress cannot match a bot address"},cors);return;}
         const active=inFlightByWallet.get(walletKey);
-        if(active){await active; // dedupe: return existing session, no new token leak
-          const ex=[...sessions.values()].find(s=>s.judgeAddress===judgeAddress);
-          if(ex){send(res,200,{...pub(ex),deduplicated:true},cors);return;}}
+        if(active){send(res,202,{status:"running",jobId:active.jobId,sessionToken:active.token,deduplicated:true},cors);return;}
         const ip=clientIp(req,trust), verdict=limiter.check(ip,walletKey);
         if(!verdict.allowed){res.setHeader("Retry-After",String(verdict.retryAfterSec));
           send(res,429,{error:`Rate limit exceeded (${verdict.scope})`,scope:verdict.scope,retryAfterSec:verdict.retryAfterSec},cors);return;}
         try{await gas();}catch(e){send(res,503,{error:e instanceof Error?e.message:"Bots low on tBNB"},cors);return;}
         limiter.record(ip,walletKey);
-        const job=deps.runner.createJudgeSession({judgeAddress});
-        inFlightByWallet.set(walletKey,job);
-        try{
-          const s=await job;
-          const stored:Stored={ajoAddress:s.ajoAddress,judgeAddress:s.judgeAddress,botAddresses:s.botAddresses,
-            contributionTarget:s.contributionTarget.toString(),bondTarget:s.bondTarget.toString(),
-            depositPerBot:s.depositPerBot.toString(),token:randomBytes(32).toString("hex"),
-            roundDuration:s.roundDuration?.toString()??null,bondDuration:s.bondDuration?.toString()??null,
-            bondDeadline:s.bondDeadline?.toString()??null,roundDeadline:s.roundDeadline?.toString()??null,
-            roundsSubmitted:new Set(),inFlight:new Set(),createdAt:Date.now()};
-          sessions.set(s.ajoAddress.toLowerCase(),stored);
-          send(res,201,{...pub(stored),sessionToken:stored.token},cors);
-        }finally{inFlightByWallet.delete(walletKey);}
+        const token=randomBytes(32).toString("hex");
+        const jobId=startJob(token,async()=>{
+          try{
+            const s=await deps.runner.createJudgeSession({judgeAddress});
+            const stored:Stored={ajoAddress:s.ajoAddress,judgeAddress:s.judgeAddress,botAddresses:s.botAddresses,
+              contributionTarget:s.contributionTarget.toString(),bondTarget:s.bondTarget.toString(),
+              depositPerBot:s.depositPerBot.toString(),token,
+              roundDuration:s.roundDuration?.toString()??null,bondDuration:s.bondDuration?.toString()??null,
+              bondDeadline:s.bondDeadline?.toString()??null,roundDeadline:s.roundDeadline?.toString()??null,
+              roundsSubmitted:new Set(),inFlight:new Set(),createdAt:Date.now()};
+            sessions.set(s.ajoAddress.toLowerCase(),stored);
+            return{...pub(stored),sessionToken:token};
+          }finally{inFlightByWallet.delete(walletKey);}
+        });
+        inFlightByWallet.set(walletKey,{jobId,token});
+        send(res,202,{status:"running",jobId,sessionToken:token},cors);
         return;
       }
       const m=/^\/api\/sessions\/(0x[a-fA-F0-9]{40})\/(bot-bids|settle)$/.exec(pathname);
@@ -190,18 +213,18 @@ export function createJudgeApiServer(deps:ServerDeps):Server&{warmBalances():Pro
         if(m[2]==="settle"){
           if(stored.inFlight.has("settle")){send(res,409,{error:"settle already in flight"},cors);return;}
           stored.inFlight.add("settle");
-          try{const settled=await deps.runner.settleRound(stored.ajoAddress);
+          const jobId=startJob(stored.token,async()=>{try{const settled=await deps.runner.settleRound(stored.ajoAddress);
             // Post-deadline settle auto-fills on-chain; refresh the
             // next round's deadline for the UI. A read failure does not
             // un-settle the round: report nulls, keep roundSettled true.
             if(deps.deadlineReader){try{const d=await deps.deadlineReader(stored.ajoAddress);
               stored.bondDeadline=d.bondDeadline?.toString()??stored.bondDeadline;
               stored.roundDeadline=d.roundDeadline?.toString()??stored.roundDeadline;}catch{/* keep prior */}}
-            send(res,200,{ajoAddress:stored.ajoAddress,roundSettled:true,
+            return{ajoAddress:stored.ajoAddress,roundSettled:true,
               settleTxHash:(settled as {txHash?:string}|undefined)?.txHash??null,
-              bondDeadline:stored.bondDeadline,roundDeadline:stored.roundDeadline},cors);}
-          finally{stored.inFlight.delete("settle");}
-          return;
+              bondDeadline:stored.bondDeadline,roundDeadline:stored.roundDeadline};}
+          finally{stored.inFlight.delete("settle");}});
+          send(res,202,{status:"running",jobId},cors);return;
         }
         const body=await readJson(req);
         const round=typeof body.round==="number"?body.round:0;
@@ -213,12 +236,13 @@ export function createJudgeApiServer(deps:ServerDeps):Server&{warmBalances():Pro
         if(stored.roundsSubmitted.has(round)){send(res,200,{ajoAddress:stored.ajoAddress,round,botsSubmitted:3,alreadySubmitted:true},cors);return;}
         const key=`bids-${round}`;
         if(stored.inFlight.has(key)){send(res,409,{error:"bot bids already in flight for this round"},cors);return;}
-        stored.inFlight.add(key); // lock BEFORE await: concurrent calls cannot both pass
-        try{await deps.runner.botSubmitRoundFromDeposit(stored.ajoAddress,bids);
-          stored.roundsSubmitted.add(round);
-          send(res,200,{ajoAddress:stored.ajoAddress,round,botsSubmitted:3},cors);}
-        finally{stored.inFlight.delete(key);}
-        return;
+        stored.inFlight.add(key); // lock BEFORE work: concurrent calls cannot both pass
+        const jobId=startJob(stored.token,async()=>{
+          try{await deps.runner.botSubmitRoundFromDeposit(stored.ajoAddress,bids);
+            stored.roundsSubmitted.add(round);
+            return{ajoAddress:stored.ajoAddress,round,botsSubmitted:3};}
+          finally{stored.inFlight.delete(key);}});
+        send(res,202,{status:"running",jobId},cors);return;
       }
       send(res,404,{error:"Not found"},cors);
     }catch(e){const msg=e instanceof Error?e.message:String(e);
