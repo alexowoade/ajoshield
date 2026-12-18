@@ -1,11 +1,11 @@
 # AjoShield judge demo UI
 
 Static site, no build step: `index.html` + `styles.css` + `app.js`.
-The judge deployment is one hosted web origin,
-`https://ajoshield-api.duckdns.org`: Caddy serves `demo-ui` and
-proxies `/api/*` to the bot runner, so Live Mode connects
-same-origin with no `?api=` link. A Cloudflare Pages copy also
-exists at `https://ajoshield.pages.dev`.
+The judge deployment is `https://ajoshield.pages.dev`:
+Cloudflare Pages serves `demo-ui`, and the Pages Function in
+`functions/api/[[path]].js` proxies `/api/*` server-side to the
+EC2 bot runner. Live Mode therefore connects same-origin with no
+`?api=` link, and the browser never calls the EC2 hostname.
 
 Built 16 Dec 2026, walletless revision same day. **Demo mode,
 honestly labelled on the page.** Clicks here are not live chain
@@ -47,7 +47,7 @@ the page's own origin; a valid `?api=https://...` override still
 wins, and local static serving still uses
 `?api=http://127.0.0.1:8787`. Contracts and SDK are live on
 chain 97, Chrome MetaMask Live Round 0 passed 18 Dec 2026, and the
-judge website plus bot API are hosted together on EC2.
+judge website is on Cloudflare Pages with `/api/*` proxied to EC2.
 
 ## Privacy rule the demo must never break
 

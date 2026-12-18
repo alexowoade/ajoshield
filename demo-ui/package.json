@@ -1,5 +1,5 @@
 {
-  "description": "AjoShield judge demo UI: static HTML, no build step. Playwright e2e only.",
+  "description": "AjoShield judge demo UI: Cloudflare Pages static site, same-origin /api proxy, live bundle built at deploy.",
   "devDependencies": {
     "@playwright/test": "1.66.0"
   },
@@ -8,7 +8,8 @@
   "scripts": {
     "serve": "node e2e/serve-demo.mjs",
     "test:e2e": "playwright test",
-    "build:live": "NODE_PATH=$PWD/../bot-runner/node_modules ../bot-runner/node_modules/.bin/esbuild live-client.src.ts --bundle --format=iife --platform=browser --external:node:* --define:import.meta.url=window.location.href --outfile=live-sdk.bundle.js --log-level=warning && cp ../bot-runner/node_modules/@zama-fhe/sdk/dist/esm/encrypt.worker.js encrypt.worker.js"
+    "build:live": "NODE_PATH=$PWD/../bot-runner/node_modules ../bot-runner/node_modules/.bin/esbuild live-client.src.ts --bundle --format=iife --platform=browser --external:node:* --define:import.meta.url=window.location.href --outfile=live-sdk.bundle.js --log-level=warning && cp ../bot-runner/node_modules/@zama-fhe/sdk/dist/esm/encrypt.worker.js encrypt.worker.js",
+    "build:pages": "cd ../bot-runner && npm ci && cd ../demo-ui && npm run build:live"
   },
   "version": "0.1.0"
 }

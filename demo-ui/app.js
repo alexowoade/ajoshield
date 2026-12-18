@@ -21,11 +21,10 @@ function resolveApiBase(loc) {
     if (/^https:\/\//.test(override) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(override)) {
       return override.replace(/\/+$/, '');
     }
-    // Hosted one-web deployment: Caddy serves this page and proxies
-    // /api/* to the bot runner on the same origin. The Pages mirror
-    // points at that hosted API (its origin is the CORS allowlist).
-    // Local file/static serving keeps ?api=http://127.0.0.1:8787.
-    if (loc.hostname === 'ajoshield.pages.dev') return 'https://ajoshield-api.duckdns.org';
+    // Hosted deployment: Cloudflare Pages serves this page and its
+    // /api/* Function proxies server-side to the EC2 bot runner, so
+    // judges stay on the pages.dev origin. Local static serving keeps
+    // ?api=http://127.0.0.1:8787.
     if (loc.protocol === 'https:' && loc.hostname !== 'localhost' && loc.hostname !== '127.0.0.1') {
       return loc.origin.replace(/\/+$/, '');
     }
