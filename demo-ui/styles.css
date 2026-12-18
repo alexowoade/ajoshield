@@ -64,3 +64,13 @@ footer{max-width:980px;margin:0 auto;padding:1rem 1.2rem 2.4rem;color:var(--mute
 .panel,.grid>*,.mech>*,.steps li,.handles li{min-width:0;overflow-wrap:anywhere;word-break:break-word}
 code{overflow-wrap:anywhere;word-break:break-word}
 @media(max-width:640px){main{padding:.8rem}.panel{padding:1rem}.xray{grid-template-columns:minmax(0,1fr)}}
+
+.proof-chips{display:flex;flex-wrap:wrap;gap:.5rem;margin:1rem 0}
+.proof-chips span{background:#0d2b1f;color:var(--accent2);border:1px solid var(--accent2);border-radius:999px;padding:.2rem .7rem;font-weight:700;font-size:.85rem}
+.btn-cta{display:inline-block;text-decoration:none;font-size:1.05rem;padding:.7rem 1.3rem}
+.hero-visual{display:flex;flex-wrap:wrap;gap:.7rem;align-items:center;margin:1.2rem 0}
+.hero-visual .member,.hero-visual .pot{background:var(--panel2);border:1px solid var(--border);border-radius:.8rem;padding:.7rem 1rem;text-align:center;font-weight:700}
+.hero-visual .pot{border-color:var(--accent);color:var(--accent);font-size:1.15rem}
+.hero-visual small{color:var(--muted);font-weight:400}
+.brand::before{content:"🛡 ";color:var(--accent)}
+@media(max-width:640px){.topbar{gap:.4rem}.badge-demo{order:3}.hero-visual .member,.hero-visual .pot{flex:1 1 40%}}

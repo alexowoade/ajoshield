@@ -11,7 +11,7 @@
 <body>
 <header class="topbar">
   <div class="brand">AjoShield</div>
-  <div class="badge-demo" role="status" data-testid="demo-mode-badge" data-badge>DEMO MODE — walletless preview</div>
+  <div class="badge-demo" role="status" data-testid="demo-mode-badge" data-badge>Walletless demo · Live mode inside</div>
   <button id="connectBtn" class="btn btn-ghost" type="button">Connect wallet (BSC Testnet 97, optional)</button>
 </header>
 
@@ -22,11 +22,17 @@
     <p class="pain">Every month, millions of people pool money with people they trust and take turns receiving the pot. But in a normal circle, everyone sees who is desperate. Ask to take the pot early and the whole group learns your business.</p>
     <p class="pain">AjoShield seals that moment. You bid the discount you accept to take the pot now. The highest bid wins, the discount is shared back, and <strong>losing bids stay sealed forever</strong>. Nobody learns who needed money urgently, or how urgently.</p>
     <p class="memorable">Same circle, same private need.</p>
-    <p class="honest-note">Honest status: v2 contracts are deployed and exact_match-verified on BSC Testnet (chain 97), a full live v2 Round 0 passed 17 Dec 2026 through the factory (session 0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A, settle 7.6s, public decrypt potFull=true, on-chain verifyPotFull anchored), and a second factory circle (0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937) completed all 4 rounds the same day: deadline auto-fill for a ghosting member, silent bond auto-cover, cleanStanding proven both ways, winner rotation sealed. This page itself is still a walletless demo you can click through now; The default below is a walletless demo and its clicks send no transactions. Live BSC Testnet mode, when a bot API is connected, sends real chain-97 testnet transactions; a full Chrome MetaMask live Round 0 passed 18 Dec 2026 through the factory (circle 0x7114c5895E9D5A435889ABb7A0AD42edA5212762: factory create + 3 bot bonds, wallet faucet/deposit/bond, sealed bid 40, 4/4 sealed entries, settle, potFull=true anchored on-chain, EIP-712 payout decrypt 361, and live KMS ACL DENIED on a peer bid handle). Bot API hosting for judges is still pending.</p>
+    <p class="proof-chips"><span>Live Round 0 ✓</span><span>Canonical cUSDCMock ✓</span><span>92/92 tests</span><span>Winner sealed</span></p>
+    <p><a class="btn btn-cta" href="#live-touch">Try the sealed bid</a></p>
+    <div class="hero-visual" aria-label="Four members around a sealed pot of 400">
+      <span class="member">You<br><small>bid sealed</small></span><span class="member">Bot 1<br><small>bid sealed</small></span>
+      <span class="pot">POT 400<br><small>winner sealed</small></span>
+      <span class="member">Bot 2<br><small>bid sealed</small></span><span class="member">Bot 3<br><small>bid sealed</small></span>
+    </div>
   </section>
 
   <section class="panel" id="live-touch">
-    <h2><span>Try the flow</span> <span class="tag" id="flowTag" data-testid="status-badge" data-badge>demo skeleton</span> <span class="tag tag-guest" id="guestTag" data-testid="status-badge" data-badge>Guest Member #4 · 0xDemo…0004</span></h2>
+    <h2><span>Try the flow</span> <span class="tag" id="flowTag" data-testid="status-badge" data-badge>walletless demo</span> <span class="tag tag-guest" id="guestTag" data-testid="status-badge" data-badge>Guest Member #4 · 0xDemo…0004</span></h2>
     <p id="flowIntro">No wallet needed. You are <strong>Guest Member #4</strong> in a fresh demo circle with three bots, clean Round 0. Click through in under a minute. Connecting a wallet is an optional upgrade for the live version later; it never blocks this demo.</p>
     <p class="small" id="walletStatus">Wallet: not connected, and not required for the demo. Live mode needs a bot API (?api=...) and MetaMask; contracts and SDK are live on chain 97.</p>
 
@@ -48,6 +54,10 @@
     </ol>
     <p class="caption" id="flowCaption">Interactive simulation mirroring AjoShield.sol state transitions and ACL rules; switch to Live BSC Testnet with a hosted bot API to sign real FHE transactions.</p>
     <p class="log" id="flowLog" aria-live="polite" data-testid="status-bar">Idle — Guest Member #4 ready. Step 1 is clickable now, no wallet, no tBNB, no setup.</p>
+  </section>
+
+  <section class="panel"><h2>Honest status</h2>
+    <p class="honest-note">Honest status: v2 contracts are deployed and exact_match-verified on BSC Testnet (chain 97), a full live v2 Round 0 passed 17 Dec 2026 through the factory (session 0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A, settle 7.6s, public decrypt potFull=true, on-chain verifyPotFull anchored), and a second factory circle (0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937) completed all 4 rounds the same day: deadline auto-fill for a ghosting member, silent bond auto-cover, cleanStanding proven both ways, winner rotation sealed. This page itself is still a walletless demo you can click through now; The default below is a walletless demo and its clicks send no transactions. Live BSC Testnet mode, when a bot API is connected, sends real chain-97 testnet transactions; a full Chrome MetaMask live Round 0 passed 18 Dec 2026 through the factory (circle 0x7114c5895E9D5A435889ABb7A0AD42edA5212762: factory create + 3 bot bonds, wallet faucet/deposit/bond, sealed bid 40, 4/4 sealed entries, settle, potFull=true anchored on-chain, EIP-712 payout decrypt 361, and live KMS ACL DENIED on a peer bid handle). Canonical cUSDCMock Round 0 also passed live 18 Dec 2026 (circle 0x0AB70a0E792F8Eda077B2515EC79FB3610cDa84c, claimable 361 withdrawn to 0, peer ACL-denied). Bot API hosting for judges is still pending.</p>
   </section>
 
   <section class="grid">
@@ -76,7 +86,7 @@
 
   <section class="panel" data-testid="xray-panel">
     <h2><span>BscScan X-Ray vs Member View</span> <span class="tag" data-testid="status-badge" data-badge>live v2 proof</span> <span class="tag" data-testid="status-badge" data-badge>cycle complete</span></h2>
-    <p>Same live circle, two views. Left is everything an outsider gets from BscScan and public handles. Right is what only the member can decrypt. Built from the real v2 factory live proof of 17 Dec 2026, including the completed 4-round cycle and bonding-expiry abort; still-pending items are labelled pending, not shown as live.</p>
+    <p>Same live circle, two views. Left is everything an outsider gets from BscScan and public handles. Right is what only the member can decrypt. Built from the real v2 factory live proof of 17 Dec 2026, including the completed 4-round cycle and bonding-expiry abort; canonical cUSDCMock passed live 18 Dec 2026; bot API hosting is still pending.</p>
     <div class="xray">
       <article class="xray-col" data-testid="xray-public">
         <h3>BscScan X-Ray (public)</h3>
@@ -87,7 +97,7 @@
         <ul class="xray-list" id="xrayMember"></ul>
       </article>
     </div>
-    <p class="small">Walletless demo above stays the default. This panel sends no transaction and needs no wallet; it displays recorded live v2 proof (factory registry, on-chain <code>verifyPotFull</code> every round, deadline auto-fill, cleanStanding at cycle end, and bonding-expiry abort included) and labels what is still owed: a canonical cUSDCMock test circle (cUSDCMock support implemented, live test pending; no badge claimed).</p>
+    <p class="small">Walletless demo above stays the default. This panel sends no transaction and needs no wallet; it displays recorded live v2 proof (factory registry, on-chain <code>verifyPotFull</code> every round, deadline auto-fill, cleanStanding at cycle end, and bonding-expiry abort included) and canonical cUSDCMock Round 0 PASS 18 Dec 2026, circle 0x0AB70a0E792F8Eda077B2515EC79FB3610cDa84c, claimable 361 withdrawn to 0.</p>
   </section>
 
   <section class="panel">
@@ -136,7 +146,7 @@
       <li>User decryption proven live on v2 17 Dec 2026: own claimable 0, own bond 50; peer, mid-cycle dividend, and raw slot-13 bid handle ACL DENIED. On-chain verifyPotFull tx 0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b, outcome true.</li>
       <li>Full live cycle complete 17 Dec 2026, factory circle 1 (0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937): bot1 ghosted Round 1, early settle reverted, post-deadline auto-fill tx 0x472206c7fccf98da9b8c7960883c7abd1b9a436ca9004cd8dbd91ac156679913, verifyPotFull anchored true all 4 rounds, final settle tx 0xbbfe54fd2c60c7d25a3327197e5347082767b0ba37af6ccc156d27fcc80595cb, phase Complete. Judge cleanStanding=true (bond 50, dividend 13, claimable 376); bot3 cleanStanding=false after silent 40-unit bond auto-cover (bond 10). Grant tx 0x137375688396235ea32df78632b7d87bc7c0f2f541dcb9cb1adfc4e5a5744667: verifier decrypted one bit, bond stayed ACL DENIED.</li>
       <li>Bonding-expiry abort proven live 17 Dec 2026, factory circle 3 (0x9EB697497Fd79815F9Ebe3CdE0b747D68c473299): judge bonded 1/4 while 3 bots ghosted, early expireBonding reverted DeadlineNotReached, post-deadline expire tx 0xf142594bfecf7f8879910c0cfab6c1a0f42128cf803c9111f655ffab6f802210 phase Aborted, reclaim tx 0x78c18c49b77a596192b2aedecb1b48ae2a7dab85a788a556f92276a4856d469a claimable 120, withdraw tx 0x2449cc8adf71558d26986906c4e42f2af8520e82740c17aa3b48f622c9cf1a76 recovered exactly 120/120.</li>
-      <li>Still pending live, not claimed: canonical cUSDCMock test circle and bot API hosting.</li>
+      <li>Canonical cUSDCMock Round 0 PASS 18 Dec 2026 and Chrome MetaMask Live Round 0 complete (bid 40, payout 361, peer ACL-denied). Still pending: bot API hosting.</li>
     </ul>
   </section>
 </main>

@@ -13,6 +13,37 @@ interest, shared-back discount = dividend, pot = credit, bond =
 collateral). Highest discount wins, losing bids stay sealed forever, so
 nobody learns who needed money urgently.
 
+## Live proof update, 18 Dec 2026: Chrome Live + canonical cUSDCMock PASS
+
+Both remaining live proofs passed on BSC Testnet (chain 97) on
+18 Dec 2026 and were pushed as `355df60`:
+
+1. **Chrome MetaMask Live Round 0 complete** on circle
+   `0x7114c5895E9D5A435889ABb7A0AD42edA5212762`: sealed bid 40, 4/4
+   sealed entries, settle tx
+   `0x5155a8bb4fdc9f4c8fedca394a438fd2e3c74ac9a9a7be0fea2b2f467de6eb28`,
+   `potFull=true` anchored by `verifyPotFull` tx
+   `0x5243921667530185729ba5910450777df6653954a01e46b46f5cfd33e65e5a65`
+   (489-byte KMS proof), own payout decrypted 361, peer peek ACL-denied
+   by live KMS, losing bids sealed.
+2. **Canonical cUSDCMock Round 0 PASS** on patched factory
+   `0x24098cA238b85DE74c96a05729DF6d26b76140C0` (deploy tx
+   `0xccfcaa74529cb69150bd822d7069c0409753ef097a212eacd172f45b9b8cbdf4`,
+   block 149160166), circle
+   `0x0AB70a0E792F8Eda077B2515EC79FB3610cDa84c`, token
+   `0xbD875FBC6048461f703691793049Da082CeF9e78`: mint / approve / wrap /
+   confidential deposit / bond for all four members, bids 4/4, settle,
+   `potFull` public decrypt true, `verifyPotFull(0)` outcome true,
+   claimable decrypted 361 and withdrawn to 0 (withdraw tx
+   `0x26fd4741650512f02b5a7c104b971f2e712c97a5e54828c8bdc981b78acae181`),
+   peer bond / claimable / mid-cycle dividend / raw peer bid ACL-denied,
+   winner sealed. Canonical compatibility is therefore proven live on
+   chain 97, not merely implemented.
+
+Still pending, not claimed: bot API hosting for judges (fresh circle
+per judge is proven locally, not yet one click hosted), website, video,
+X post, Goldsky pipeline run.
+
 ## Mechanics
 
 1. **Silent bond auto-cover.** A short contribution is topped up from the
@@ -79,10 +110,9 @@ Round 3 shortfall was silently auto-covered 40 from bond (bond 50 to
 standing before `grantStandingProof(bot2)` (tx
 `0x137375688396235ea32df78632b7d87bc7c0f2f541dcb9cb1adfc4e5d5744667`),
 decrypted the one bit `true` after, and stayed ACL-denied on
-`bondOf(judge)`. Winner rotation sealed. Still pending live, not
-claimed: a canonical cUSDCMock test circle,
-Goldsky pipeline run, and browser Live Mode load test + bot API
-hosting.
+`bondOf(judge)`. Winner rotation sealed. Canonical cUSDCMock and Chrome Live Round 0 both passed live
+18 Dec 2026 (see proof update above). Still pending: Goldsky
+pipeline run and bot API hosting.
 
 1. **Liveness deadline + auto-fill + bonding expiry.** v2 `createCircle`
    takes `roundDuration` and `bondDuration` (seconds; short values such
@@ -144,11 +174,9 @@ hosting.
    `0x137375688396235ea32df78632b7d87bc7c0f2f541dcb9cb1adfc4e5a5744667`),
    bot2 then decrypted exactly the one bit `true` and stayed
    ACL-denied on `bondOf(judge)`.
-4. **Canonical cUSDCMock support (unproven live, no badge yet).** See
-   the canonical-address section below. Compatibility is expected via
-   the existing ERC-7984 receiver hook, but it is **not** claimed until
-   one real chain-97 test circle settles in cUSDCMock and the tx hashes
-   are recorded here. No "works with cUSDCMock" badge before that tx.
+4. **Canonical cUSDCMock support (proven live 18 Dec 2026).** One real
+   chain-97 circle settled in canonical cUSDCMock and withdrew 361 to
+   zero; addresses and tx hashes are in the proof update above.
 5. **Self-audit doc, HCU proof, Goldsky config.** `docs/SECURITY-AUDIT.md`
    is a self-audit / security review by the builder, never an external
    audit. `indexing/goldsky-pipeline.yaml` configures Goldsky Turbo
@@ -165,7 +193,7 @@ hosting.
    a BscScan X-Ray vs Member View split panel built from the real v2
    live proof data, including the completed factory circle 1
    (auto-fill, cleanStanding both branches, grant), with
-   still-pending item (cUSDCMock live test) labelled pending;
+   canonical cUSDCMock live test passed 18 Dec 2026;
    bonding-expiry abort proven live on factory circle 3.
 
 ## Canonical BSC testnet confidential token addresses (chain 97)
@@ -183,19 +211,18 @@ re-confirm at the 22 Dec workshop before sending value.
 Sepolia cUSDCMock address that circulated in pasted v2 code. On BSC
 testnet chain 97 it has zero code. Never use it here.
 
-Wrap flow for a cUSDCMock test circle (judge path, live test still
-pending): mint USDCMock (public mint) -> `approve` the wrapper ->
+Wrap flow for a cUSDCMock test circle (judge path, proven live
+18 Dec 2026): mint USDCMock (public mint) -> `approve` the wrapper ->
 `wrap(address,uint256)` to receive cUSDCMock -> deposit into AjoShield
 via `confidentialTransferAndCall`, which credits the actual transferred
 amount through the ERC-7984 receiver hook. Withdrawal uses
 `token.confidentialTransfer(member, moved)`; the main compatibility
-risk is whether cUSDCMock silent-zero semantics return the actual moved
-amount exactly like AjoTestToken, which the live test circle must prove
-before any compatibility claim. AjoTestToken faucet stays the default
+risk was whether cUSDCMock silent-zero semantics return the actual
+moved amount exactly like AjoTestToken; the 18 Dec 2026 live circle
+proved it (claimable 361 withdrawn to 0). AjoTestToken faucet stays the default
 zero-friction judge path; canonical cUSDCMock is a second mode, not a
-replacement. **Badge wording until a chain-97 tx exists:
-"cUSDCMock support implemented, live test pending" - never a verified
-or live badge.**
+replacement. **Badge wording now earned by the chain-97 txs above:
+"Canonical cUSDCMock Round 0 PASS, live on BSC Testnet."**
 
 See `docs/SECURITY-AUDIT.md` (self-audit) and
 `indexing/goldsky-pipeline.yaml` (Goldsky scope and delegate-key
@@ -341,8 +368,8 @@ cleanStanding was skipped in that session by design (still Active;
 the bit exists only after a completed cycle) and was then proven
 live the same day on factory circle 1, below. Bonding-expiry abort
 also proven live the same day on factory circle 3, below. Still
-pending live: canonical cUSDCMock test circle, Goldsky
-pipeline run, browser Live Mode load test + bot API hosting.
+Canonical and Chrome Live passed 18 Dec 2026. Still pending:
+Goldsky pipeline run and bot API hosting.
 
 ### Full live cycle: factory circle 1 to Phase.Complete (17 Dec 2026)
 
