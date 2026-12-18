@@ -273,7 +273,8 @@ async function setMode(mode) {
  * BscScan X-Ray vs Member View: recorded v2 live proof (17 Dec 2026,
  * chain 97, factory session), displayed walletless. No transaction is
  * sent and no sample data is presented as live. Still-pending rows
- * say pending. potFull handle read back from the live v2 session:
+ * say pending. Includes factory circle 1's completed 4-round cycle
+ * (auto-fill, cleanStanding, grant) and circle 3 bonding-expiry abort. potFull handle from circle 0:
  * potFullProof[0] = 0x0d1b41b6...610000, publicly decrypted true,
  * anchored on-chain by verifyPotFull(0).
  */
@@ -282,7 +283,8 @@ const LIVE_PROOF = {
   potFullHandle: '0x0d1b41b669588c4efb16c792ee1d6b1cfe7bdc7229ff00000000000000610000',
   publicRows: [
     ['Circle (live v2 factory session)', '0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A'],
-    ['Factory (circleCount = 1)', '0x467453E2B7193A0eb0537477F1C7899C83E58c88'],
+    ['Factory', '0x467453E2B7193A0eb0537477F1C7899C83E58c88'],
+    ['Completed cycle (factory circle 1)', '0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937, phase Complete, currentRound = 4'],
     ['Token (v2 AjoTestToken)', '0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B'],
     ['roundSettled[0]', 'true (currentRound = 1)'],
     ['potFullProof[0] handle', '0x0d1b41b6…610000'],
@@ -290,7 +292,9 @@ const LIVE_PROOF = {
     ['verifyPotFull checkSignatures', 'LIVE tx 0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b, outcome true'],
     ['Sealed bid handle (slot 13)', 'ACL DENIED: peer, outsider, and submitter'],
     ['Winner / bids / amounts', 'SEALED: no public winner, losing bids never open'],
-    ['Liveness auto-fill smoke', 'pending: short-duration circle not yet run live'],
+    ['Liveness auto-fill (live)', 'bot1 ghosted Round 1, early settle reverted RoundNotReady, auto-fill tx 0x472206c7fccf98da9b8c7960883c7abd1b9a436ca9004cd8dbd91ac156679913'],
+    ['verifyPotFull, all 4 rounds (live)', 'outcome true every round; final tx 0x7c8e05d69730ef8aef51759057a70d9294dc88e8374b1dda338043ba1d2c4ec2'],
+    ['Bonding-expiry abort (live circle 3)', '0x9EB697497Fd79815F9Ebe3CdE0b747D68c473299, 1/4 bonded, early expire reverted DeadlineNotReached, expire tx 0xf142594bfecf7f8879910c0cfab6c1a0f42128cf803c9111f655ffab6f802210 phase Aborted, reclaim 120, withdraw recovered 120/120'],
   ],
   memberRows: [
     ['Own claimable (user-decrypted live)', '0'],
@@ -298,7 +302,8 @@ const LIVE_PROOF = {
     ['Peer claimable / bond', 'ACL DENIED'],
     ['Own accrued dividend mid-cycle', 'ACL DENIED until final round'],
     ['Own sealed bid', 'ACL DENIED even to yourself, forever'],
-    ['cleanStanding one-bit proof', 'pending completed v2 cycle; grant is permanent, one bit only'],
+    ['cleanStanding one-bit proof (live)', 'judge true (bond 50, dividend 13, claimable 376); bot3 false after silent 40 bond auto-cover (bond 10)'],
+    ['Selective disclosure grant (live)', 'verifier ACL DENIED before grant tx 0x137375688396235ea32df78632b7d87bc7c0f2f541dcb9cb1adfc4e5a5744667, decrypted one bit true after, bond stayed ACL DENIED; grant is permanent'],
   ],
 };
 

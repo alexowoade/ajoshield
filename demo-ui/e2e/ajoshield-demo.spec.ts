@@ -255,7 +255,7 @@ test.describe("AjoShield walletless demo mode", () => {
     expect(errors.pageErrors).toEqual([]);
   });
 
-  test("X-Ray vs Member View shows live v2 proof, labels pending smokes, no Sepolia address", async ({
+  test("X-Ray vs Member View shows live v2 proof, completed cycle and bonding-expiry abort, no Sepolia address", async ({
     page,
   }) => {
     const errors = await prepareWalletlessPage(page);
@@ -275,8 +275,26 @@ test.describe("AjoShield walletless demo mode", () => {
     );
     await expect(page.getByTestId(ID.xrayMember)).toContainText(/claimable/i);
     await expect(page.getByTestId(ID.xrayMember)).toContainText(/bond/i);
+    await expect(page.getByTestId(ID.xrayPublic)).toContainText(
+      "0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937",
+    );
+    await expect(page.getByTestId(ID.xrayPublic)).toContainText(
+      "0x472206c7fccf98da9b8c7960883c7abd1b9a436ca9004cd8dbd91ac156679913",
+    );
+    await expect(page.getByTestId(ID.xrayPublic)).toContainText(
+      "0x9EB697497Fd79815F9Ebe3CdE0b747D68c473299",
+    );
+    await expect(page.getByTestId(ID.xrayPublic)).toContainText(
+      "0xf142594bfecf7f8879910c0cfab6c1a0f42128cf803c9111f655ffab6f802210",
+    );
+    await expect(page.getByTestId(ID.xrayPublic)).toContainText(
+      /bonding-expiry abort \(live/i,
+    );
     await expect(page.getByTestId(ID.xrayMember)).toContainText(
-      /cleanStanding.*pending/i,
+      /cleanStanding.*live/i,
+    );
+    await expect(page.getByTestId(ID.xrayMember)).toContainText(
+      "0x137375688396235ea32df78632b7d87bc7c0f2f541dcb9cb1adfc4e5a5744667",
     );
     // Sepolia cUSDCMock must never appear as a usable address.
     const bodyText = await page.locator("body").innerText();

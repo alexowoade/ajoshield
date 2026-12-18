@@ -14,10 +14,13 @@ Goldsky indexing config). v1 and v2 are both live on BSC testnet
 (chain 97). v2 deployed 17 Dec 2026 at block 149081032, Sourcify
 `exact_match` for token, AjoShield, and factory, with the live round
 plus user-decrypt matrix rerun through the factory (session
-`0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A`). Three v2 items remain
-unproven live and are not claimed: liveness auto-fill / bonding
-expiry smoke, cleanStanding after a completed cycle, and a canonical
-cUSDCMock test circle.
+`0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A`), then factory circle 1
+`0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937` ran the full 4-round
+cycle to `Phase.Complete` the same day (auto-fill, silent bond
+auto-cover, cleanStanding both branches, selective-disclosure grant;
+tx hashes in the proof summary below). Still unproven live and not
+claimed: a canonical cUSDCMock test circle. Bonding-expiry abort
+was proven live the same day on factory circle 3 (below).
 
 ## Invariants
 
@@ -58,7 +61,7 @@ cUSDCMock test circle.
    sweeps remaining bond and any surplus deposit into claimable,
    zeroing both, so a second reclaim moves zero. Surplus is
    reclaimable at cycle end, not mid-cycle.
-8. **Liveness (v2 live-deployed, auto-fill smoke pending).** Bonding and each round have
+8. **Liveness (v2, auto-fill and bonding expiry proven live 17 Dec 2026).** Bonding and each round have
    deadlines. Bonding expiry lets bonded members reclaim bond plus
    surplus if bonding never completes. Round-deadline auto-fill draws
    a missing member's contribution from deposit, then bond, with an
@@ -232,7 +235,42 @@ and must not be sold as circle insight.
   (`circleCount = 1`) settled Round 0, public decrypt `potFull=true`,
   `verifyPotFull(0)` tx `0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b`
   outcome `true`, user-decrypt matrix passed, winner sealed.
-- **Pending:** liveness auto-fill / bonding-expiry live smoke,
-  cleanStanding completed-cycle smoke, cUSDCMock test circle, Goldsky
-  pipeline run, browser Live Mode load test + bot API hosting. None
-  of these is claimed live until its tx hash or run record exists.
+- **Live v2 full cycle (chain 97, 17 Dec 2026):** factory circle 1
+  `0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937` (180s rounds, create tx
+  `0xdd286c2e1362d66703fe1e7f78101a77aa8c1fbfe951196749be34e80ceae1de`)
+  completed all 4 rounds, `phase=Complete`, winner rotation sealed.
+  Bot1 ghosted Round 1: early settle reverted `RoundNotReady`,
+  post-deadline settle tx
+  `0x472206c7fccf98da9b8c7960883c7abd1b9a436ca9004cd8dbd91ac156679913`
+  auto-filled bot1 (`MemberAutoFilled(bot1,1)`,
+  `RoundAutoFilled(1,1)`). `verifyPotFull` anchored `true` every
+  round (R0 `0xdd7d28717bb638a45130ddc984caeb934c433ef1b4c5226636f31f2bbaa73d28`,
+  R1 `0xb24e7cd00a04747b3d43fad4d75f5dc3e3aae97947550cf5a7a59402109304be`,
+  R2 `0x11251a16b5758aa7fb5b900d9aaeccfaaa9da3286b06e6c872aa5a79a6149837`,
+  R3 `0x7c8e05d69730ef8aef51759057a70d9294dc88e8374b1dda338043ba1d2c4ec2`);
+  final settle tx
+  `0xbbfe54fd2c60c7d25a3327197e5347082767b0ba37af6ccc156d27fcc80595cb`.
+  Silent bond auto-cover proven live: bot3 deposited 410, Round 3
+  covered 40 from bond, pot still 400/400. At Complete, judge
+  decrypted `cleanStanding=true`, bond 50, dividend 13, claimable
+  376; bot3 decrypted `cleanStanding=false`, bond 10. Selective
+  disclosure proven live: bot2 ACL-denied on the judge's standing
+  before `grantStandingProof(bot2)` tx
+  `0x137375688396235ea32df78632b7d87bc7c0f2f541dcb9cb1adfc4e5a5744667`,
+  decrypted the one bit `true` after, stayed ACL-denied on
+  `bondOf(judge)`.
+- **Bonding-expiry abort proven live 17 Dec 2026**, factory circle 3
+  `0x9EB697497Fd79815F9Ebe3CdE0b747D68c473299`: judge bonded 1/4
+  (deposit 120, bond 50, surplus 70), bot1/bot2/bot3 ghosted; early
+  `expireBonding()` reverted `DeadlineNotReached`; post-deadline
+  expire tx
+  `0xf142594bfecf7f8879910c0cfab6c1a0f42128cf803c9111f655ffab6f802210`
+  phase Aborted, `BondingExpired(1)`; reclaim tx
+  `0x78c18c49b77a596192b2aedecb1b48ae2a7dab85a788a556f92276a4856d469a`
+  claimable 120; withdraw tx
+  `0x2449cc8adf71558d26986906c4e42f2af8520e82740c17aa3b48f622c9cf1a76`
+  recovered exactly 120/120.
+- **Pending:** cUSDCMock test circle,
+  Goldsky pipeline run, browser Live Mode load test + bot API
+  hosting. None of these is claimed live until its tx hash or run
+  record exists.

@@ -81,9 +81,9 @@ winner sealed.
 | User decrypt own claimable / bond | 0 in 4,229 ms / 50 in 3,026 ms |
 | ACL denials | peer bond, own dividend, slot-13 bid, peer claimable |
 
-cleanStanding skipped by design (session still Active; bit exists
-only after a completed cycle). Liveness auto-fill not exercised
-(86,400s durations, all submitted); short-duration smoke pending.
+cleanStanding skipped in that session by design (still Active) and
+liveness auto-fill not exercised there (86,400s, all submitted);
+both were proven live later the same day in the full cycle below.
 
 ## Proven live v1 17 Dec 2026 (chain 97, superseded)
 
@@ -168,3 +168,159 @@ bids are fast" (indexedDBStorage caches after first use).
   runs=200. Run `npm run compile` in the repo root once so fresh
   deploys go back to ~2.55M gas; the runner warns if the artifact is
   still unoptimized (>16,000 B bytecode).
+
+## Full live cycle smoke (v2 liveness + cleanStanding)
+
+`npm run live-cycle` (`src/liveCycleSmoke.ts`) closes the two live
+proofs Round 0 cannot show, in one factory circle on chain 97:
+bot1 ghosts Round 1 (early settle must revert `RoundNotReady`,
+post-deadline judge settle auto-fills bot1, events asserted,
+`verifyPotFull(1)` anchored), and bot3 deposits 410 so Round 3
+silently auto-covers 40 from bond. At `Phase.Complete` the judge
+decrypts `cleanStanding=true`, bond 50, unlocked dividend 13,
+claimable 376; bot3 decrypts `cleanStanding=false`, bond 10;
+bot2 is ACL-denied on the judge's standing before
+`grantStandingProof(bot2)`, decrypts the one bit after, and stays
+denied on `bondOf(judge)`. Grant is permanent, one bit only.
+Defaults: v2 token `0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B`,
+factory `0x467453E2B7193A0eb0537477F1C7899C83E58c88`,
+`AJO_ROUND_DURATION_SEC=180` (min 60; 180 gives the early-settle
+proof margin against slow encrypts/RPC, at the cost of a longer
+Round 1 wait), `AJO_BOND_DURATION_SEC=600`. Balance floors:
+judge/bot2/bot3 >= 0.02 tBNB, bot1 >= 0.04 (factory + settles).
+
+```bash
+cd ~/ajoshield/bot-runner && BOT_SHARED_PASSWORD=1 npm run live-cycle
+```
+
+Success line: `[done] LIVE CYCLE PASS ... autoFillTx=... finalSettleTx=... grantTx=...`.
+Canonical cUSDCMock is not exercised (no faucet).
+
+### Resume after an RPC failure (circle 1, 17 Dec 2026)
+
+The first live run created factory circle 1
+`0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937`, settled Round 0,
+anchored `verifyPotFull(0)`, submitted 3/4 in Round 1 (bot1
+ghosted), proved the early settle reverts `RoundNotReady`, then
+died in the deadline wait: its single chosen RPC endpoint timed
+out on `getBlock("latest")` three times. The circle is not spent.
+Resume it (no new circle, no resubmission of Round 1 bids):
+
+```bash
+cd ~/ajoshield/bot-runner && BOT_SHARED_PASSWORD=1 npm run live-cycle-resume
+```
+
+`live-cycle-resume` is `AJO_RESUME_AJO=0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937
+AJO_RESUME_CIRCLE_ID=1` baked in; for any other circle pass those
+env vars to `npm run live-cycle` directly. Resume validates
+members/token/targets/bonds/phase/round/submitted flags against
+the plan before sending anything, submits only missing planned
+bids (bot1 never submits Round 1), anchors settled-but-unverified
+rounds, and is idempotent at `Phase.Complete` including an
+already-granted standing proof. Balance floors drop to
+judge/bot1 >= 0.015, bot2/bot3 >= 0.01 tBNB (no factory/deposit
+left). The early-settle revert cannot be re-proven once the
+deadline has passed; the resume log says so and does not claim it
+(that proof is in the 17 Dec run log). Expect
+`[resume] circleId=1 ... currentRound=1 submissionsThisRound=3`,
+then `[round 1 AUTO-FILL PASS]`, Rounds 2-3, standing both
+branches, grant, and `[done] LIVE CYCLE PASS ... resumedFromRound=1`.
+
+Wait/RPC hardening from that failure: the deadline wait polls
+block timestamps across all candidate endpoints (stale samples
+discarded) and tolerates RPC failures until a generous overall
+timeout; before the post-deadline settle the tx endpoint is
+re-probed and signers reconnected if a healthier endpoint wins;
+settle/submit failures rotate endpoint and check on-chain state
+before any retry, so a tx that landed despite a timeout is adopted,
+never blindly resent; `verifyPotFull` anchoring is deferred until
+after the next round's bids are in. Failure after `[factory]`
+prints no longer spends the circle: rerun with `AJO_RESUME_AJO`
+set to the printed ajo address.
+
+## Proven live full cycle 17 Dec 2026 (chain 97, factory circle 1)
+
+`LIVE CYCLE PASS` on circle 1
+`0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937` (create tx
+`0xdd286c2e1362d66703fe1e7f78101a77aa8c1fbfe951196749be34e80ceae1de`,
+roundDuration 180s, bondDuration 600s), resumed from Round 1 after
+the first run's RPC timeout (`resumedFromRound=1`; early-settle
+`RoundNotReady` revert proven in run 1, not re-claimed in resume).
+
+| Step | Receipt |
+|---|---|
+| Round 0 settle | `0x4f10237765a5d5b7978396f76400b25ac2dea0b403577ec0e63ed824f6cc8f65`, potFull public decrypt 6,420 ms |
+| `verifyPotFull(0)` | `0xdd7d28717bb638a45130ddc984caeb934c433ef1b4c5226636f31f2bbaa73d28`, outcome `true` |
+| Round 1 auto-fill settle (bot1 ghosted) | `0x472206c7fccf98da9b8c7960883c7abd1b9a436ca9004cd8dbd91ac156679913`, `MemberAutoFilled(bot1,1)` + `RoundAutoFilled(1,1)` |
+| `verifyPotFull(1)` | `0xb24e7cd00a04747b3d43fad4d75f5dc3e3aae97947550cf5a7a59402109304be`, public decrypt 4,060 ms |
+| Round 2 settle / `verifyPotFull(2)` | `0x4abb06ac91be9487f7090616f63dcd48b922a303b4579bd9d38efbb9b0ea1399` / `0x11251a16b5758aa7fb5b900d9aaeccfaaa9da3286b06e6c872aa5a79a6149837`, public decrypt 3,651 ms |
+| Round 3 final settle / `verifyPotFull(3)` | `0xbbfe54fd2c60c7d25a3327197e5347082767b0ba37af6ccc156d27fcc80595cb` / `0x7c8e05d69730ef8aef51759057a70d9294dc88e8374b1dda338043ba1d2c4ec2`, public decrypt 7,212 ms |
+| Complete state | `phase=Complete`, `currentRound=4`, winner rotation sealed |
+| Judge standing | `cleanStanding=true`, bond 50, unlocked dividend 13, claimable 376 |
+| Bot3 standing (40 auto-covered from bond) | `cleanStanding=false`, remaining bond 10 |
+| Grant | bot2 ACL-denied pre-grant; `grantStandingProof(bot2)` tx `0x137375688396235ea32df78632b7d87bc7c0f2f541dcb9cb1adfc4e5a5744667`; bot2 decrypted `true` post-grant, ACL-denied on `bondOf(judge)` (473 ms) |
+
+## Bonding-expiry smoke (v2 expireBonding + exact recovery)
+
+`npm run live-bond-expiry` (`src/liveBondExpirySmoke.ts`) proves the
+last v2 contract path Round 0 / the full cycle do not exercise, in
+one factory circle on chain 97 with a single wallet: only the judge
+(`ajoshield_deployer`) bonds, bot1/bot2/bot3 are public ghost
+members who never transact. Deposit encryption and `faucetMint(120)`
+finish before `createCircle` starts the bond clock; the judge
+deposits 120 and posts bond (bond 50, surplus deposit 70), early
+`expireBonding()` must revert exactly `DeadlineNotReached()`, and
+after `bondDeadline` the judge aborts the circle (`phase=Aborted`,
+`BondingExpired(1)` event asserted), reclaims bond + surplus into
+claimable 120, and withdraws exactly 120 back to the token wallet
+(decrypted token-balance delta asserted, not just the claimable).
+Defaults: v2 token `0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B`,
+factory `0x467453E2B7193A0eb0537477F1C7899C83E58c88`,
+`AJO_BOND_DURATION_SEC=180` (min 120; 45s leaves deposit +
+postBond + the early-expire guard no margin on flaky seed RPCs),
+`AJO_ROUND_DURATION_SEC=180`. Balance floor: judge >= 0.03 tBNB
+(factory create upfront check is 8M gas x 2 gwei = 0.016). Only the
+judge keystore password is prompted; no bot passwords.
+
+```bash
+cd ~/ajoshield/bot-runner && npm run live-bond-expiry
+```
+
+Expect `[guard] early expireBonding() reverted DeadlineNotReached`,
+`[BONDING EXPIRED PASS] ... phase=Aborted`, `[RECLAIM PASS]
+claimable=120 bond=0 deposit=0`, `[WITHDRAW RECOVERY PASS]
+finalClaimable=0 tokenDelta=+120`, and the success line
+`[done] LIVE BONDING EXPIRY PASS ... earlyRevert=done-this-run
+expireTx=... reclaimTx=... withdrawTx=... recovered=120/120`.
+Runtime is roughly 4 minutes (180s bond window plus cold KMS
+verify). Canonical cUSDCMock is not exercised (no faucet).
+
+Failure after `[factory]` prints does not spend the circle: resume
+from on-chain state with the printed ajo address (no new circle, no
+second deposit/withdraw; the stage is classified from the judge's
+encrypted bond/deposit/claimable before anything is sent):
+
+```bash
+cd ~/ajoshield/bot-runner && AJO_BOND_EXPIRY_RESUME_AJO=<ajo> npm run live-bond-expiry
+```
+
+Optional `AJO_BOND_EXPIRY_RESUME_CIRCLE_ID=<id>` carries the factory
+id into the logs. Resume balance floor drops to judge >= 0.01 tBNB.
+The early-expire revert is only claimed when the run proves it
+before the deadline; a resume after the deadline logs
+`earlyRevert=not-in-this-run` and the success line reads
+`LIVE BONDING EXPIRY RECOVERY PASS`.
+
+Proven live bonding-expiry 17 Dec 2026: factory circle 3
+`0x9EB697497Fd79815F9Ebe3CdE0b747D68c473299` (create tx
+`0x78ff2ee8b6c0e4429fee451175e7320176bf76e0ed7a6a35a1efbb7e8fb2370b`),
+deposit tx `0x0577eca12dd5deb1176aab8d5161881483418ef2b6c33ab6299baec41d426cc1`,
+bond tx `0x90c28b31641480f971ff4834a2cee7834d4988998a5630ed48fdad2161a1a313`,
+early expire reverted `DeadlineNotReached` (160s left), pre-abort
+bond 50 / surplus 70, expire tx
+`0xf142594bfecf7f8879910c0cfab6c1a0f42128cf803c9111f655ffab6f802210`
+phase Aborted `BondingExpired(1)`, reclaim tx
+`0x78c18c49b77a596192b2aedecb1b48ae2a7dab85a788a556f92276a4856d469a`
+claimable 120, withdraw tx
+`0x2449cc8adf71558d26986906c4e42f2af8520e82740c17aa3b48f622c9cf1a76`
+recovered exactly 120/120.

@@ -16,7 +16,10 @@
     "smoke": "tsx src/smokeBscTestnet.ts",
     "live-round": "tsx src/liveRound.ts",
     "create-bots": "tsx src/createBotKeystores.ts",
-    "verify-decrypt": "EXISTING_AJO=0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A EXPECTED_JUDGE_CLAIMABLE=0 EXPECTED_JUDGE_BOND=50 tsx src/liveRound.ts"
+    "verify-decrypt": "EXISTING_AJO=0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A EXPECTED_JUDGE_CLAIMABLE=0 EXPECTED_JUDGE_BOND=50 tsx src/liveRound.ts",
+    "live-cycle": "tsx src/liveCycleSmoke.ts",
+    "live-cycle-resume": "AJO_RESUME_AJO=0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937 AJO_RESUME_CIRCLE_ID=1 tsx src/liveCycleSmoke.ts",
+    "live-bond-expiry": "tsx src/liveBondExpirySmoke.ts"
   },
   "dependencies": {
     "@zama-fhe/sdk": "3.9.2",

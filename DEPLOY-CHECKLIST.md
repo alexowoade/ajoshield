@@ -110,7 +110,7 @@ Corrections to pasted commands: our script is script/Deploy.s.sol and
 rpc alias is bsc_testnet. @fhevm/sdk vs @zama-fhe/sdk layering claim
 unverified locally; confirm exact surface at workshop.
 
-## v2 redeploy: DONE 17 Dec 2026 (live proof below; three smokes remain)
+## v2 redeploy: DONE 17 Dec 2026 (live proof below; full cycle complete)
 
 One bundled v2 redeploy (liveness + verifyPotFull + cleanStanding,
 plus factory) was broadcast 17 Dec 2026 on Alex's word, ahead of the
@@ -150,15 +150,54 @@ re-confirm at the workshop.
 - [x] User-decrypt matrix rerun on v2: own claimable 0 (4,229 ms),
       own bond 50 (3,026 ms); peer bond, own mid-cycle dividend,
       raw slot-13 bid handle, peer claimable all ACL-denied.
-- [ ] Liveness live smoke on a short-duration demo circle: one member
-      misses the round deadline, settle auto-fills, potFull result
-      recorded; separate bonding-expiry circle reclaims bond + surplus.
-      (Not exercised by the 86,400s all-submitted live round.)
-- [ ] cleanStanding live smoke: complete a short v2 cycle, member
-      self-decrypts the one bit, grant to a test verifier address only
-      with the permanent-grant warning shown; record tx hashes. Never
-      grant to a real lender/verifier as a test. (Skipped in the live
-      round by design: session still Active.)
+- [x] Liveness auto-fill live smoke DONE 17 Dec 2026, factory
+      circle 1 `0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937`
+      (roundDuration 180s, bondDuration 600s, create tx
+      `0xdd286c2e1362d66703fe1e7f78101a77aa8c1fbfe951196749be34e80ceae1de`):
+      bot1 ghosted Round 1 (3/4), early settle reverted
+      `RoundNotReady` before deadline 1797548502, post-deadline
+      settle tx
+      `0x472206c7fccf98da9b8c7960883c7abd1b9a436ca9004cd8dbd91ac156679913`
+      emitted `MemberAutoFilled(bot1,1)` + `RoundAutoFilled(1,1)`,
+      `verifyPotFull(1)` tx
+      `0xb24e7cd00a04747b3d43fad4d75f5dc3e3aae97947550cf5a7a59402109304be`
+      outcome `true`. (First run died on an RPC timeout in the
+      deadline wait; resumed from on-chain state with
+      `npm run live-cycle-resume`, early-settle proof from run 1.)
+- [x] Bonding-expiry live smoke DONE 17 Dec 2026, factory circle 3
+      `0x9EB697497Fd79815F9Ebe3CdE0b747D68c473299` (create tx
+      `0x78ff2ee8b6c0e4429fee451175e7320176bf76e0ed7a6a35a1efbb7e8fb2370b`,
+      bondDuration 180s): judge deposited 120 (tx
+      `0x0577eca12dd5deb1176aab8d5161881483418ef2b6c33ab6299baec41d426cc1`),
+      bonded 1/4 (tx
+      `0x90c28b31641480f971ff4834a2cee7834d4988998a5630ed48fdad2161a1a313`),
+      bot1/bot2/bot3 ghosted; early `expireBonding()` reverted
+      `DeadlineNotReached` (160s left); pre-abort bond 50, surplus 70.
+      Post-deadline `expireBonding()` tx
+      `0xf142594bfecf7f8879910c0cfab6c1a0f42128cf803c9111f655ffab6f802210`
+      phase Aborted, `BondingExpired(1)`; `reclaimBond()` tx
+      `0x78c18c49b77a596192b2aedecb1b48ae2a7dab85a788a556f92276a4856d469a`
+      claimable 120, bond/deposit 0; `withdraw(120)` tx
+      `0x2449cc8adf71558d26986906c4e42f2af8520e82740c17aa3b48f622c9cf1a76`
+      recovered exactly 120/120.
+- [x] cleanStanding live smoke DONE 17 Dec 2026, same circle 1 run
+      to `Phase.Complete` (`currentRound=4`): settle txs R0
+      `0x4f10237765a5d5b7978396f76400b25ac2dea0b403577ec0e63ed824f6cc8f65`,
+      R2 `0x4abb06ac91be9487f7090616f63dcd48b922a303b4579bd9d38efbb9b0ea1399`,
+      R3 final
+      `0xbbfe54fd2c60c7d25a3327197e5347082767b0ba37af6ccc156d27fcc80595cb`;
+      `verifyPotFull` anchored `true` all four rounds (R0
+      `0xdd7d28717bb638a45130ddc984caeb934c433ef1b4c5226636f31f2bbaa73d28`,
+      R2 `0x11251a16b5758aa7fb5b900d9aaeccfaaa9da3286b06e6c872aa5a79a6149837`,
+      R3 `0x7c8e05d69730ef8aef51759057a70d9294dc88e8374b1dda338043ba1d2c4ec2`).
+      Bot3 deposited 410, Round 3 silently auto-covered 40 from bond.
+      Judge decrypted `cleanStanding=true`, bond 50, dividend 13,
+      claimable 376; bot3 `cleanStanding=false`, bond 10. Bot2
+      ACL-denied pre-grant, `grantStandingProof(bot2)` tx
+      `0x137375688396235ea32df78632b7d87bc7c0f2f541dcb9cb1adfc4e5a5744667`
+      (permanent one bit, test verifier bot2 only, never a real
+      lender), bot2 decrypted `true` post-grant and stayed
+      ACL-denied on `bondOf(judge)`. Winner rotation sealed.
 - [ ] cUSDCMock test circle (canonical token mode): USDCMock mint ->
       approve -> wrap -> cUSDCMock `confidentialTransferAndCall`
       deposit -> bond -> sealed bids -> settle -> withdraw. Verify

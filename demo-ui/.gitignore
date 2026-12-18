@@ -1,1 +1,3 @@
 live-sdk.bundle.js
+playwright-report/
+test-results/

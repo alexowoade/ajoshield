@@ -7,7 +7,16 @@ Built 16 Dec 2026, walletless revision same day. **Demo mode,
 honestly labelled on the page.** Clicks here are not live chain
 results; the page displays recorded live v2 proof (factory session
 `0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A`, settled 17 Dec 2026,
-`verifyPotFull` tx `0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b`)
+`verifyPotFull` tx `0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b`,
+plus completed factory circle 1
+`0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937` with auto-fill tx
+`0x472206c7fccf98da9b8c7960883c7abd1b9a436ca9004cd8dbd91ac156679913`
+and cleanStanding grant tx
+`0x137375688396235ea32df78632b7d87bc7c0f2f541dcb9cb1adfc4e5a5744667`,
+plus bonding-expiry abort circle 3
+`0x9EB697497Fd79815F9Ebe3CdE0b747D68c473299`, expire tx
+`0xf142594bfecf7f8879910c0cfab6c1a0f42128cf803c9111f655ffab6f802210`,
+recovered 120/120)
 in the X-Ray panel.
 
 ## Walletless guest flow

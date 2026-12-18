@@ -23,3 +23,27 @@ tmp
 coverage.json
 pnpm-lock.yaml
 yarn.lock
+
+# Foundry broadcast/cache (cache/Deploy.s.sol holds sensitive values)
+broadcast/
+cache_hardhat/
+out/
+typechain-types/
+
+# Secrets, env files, Ethereum V3 keystores
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*keystore*
+UTC--*
+secrets/
+
+# Test reports and packaging scratch
+playwright-report/
+test-results/
+npm-debug.log*
+lcov.info
+*.zip
+APPLY.txt

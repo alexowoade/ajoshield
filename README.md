@@ -50,7 +50,7 @@ and (v2, below) a member can prove a clean repayment history without
 revealing any bid. The question AjoShield answers is not "can a circle
 be private?" but "can urgency be priced without being exposed?"
 
-## v2 upgrades: live on BSC testnet (17 Dec 2026), three smokes still pending
+## v2 upgrades: live on BSC testnet (17 Dec 2026), full cycle complete
 
 v2 was redeployed on BSC testnet (chain 97) at block 149081032 on
 17 Dec 2026, all three contracts Sourcify `exact_match`-verified, and
@@ -64,11 +64,25 @@ Testnet" below for every address and tx hash. The earlier v1 proof
 (session `0xC31B974439e9f47BC14061Cf11Af827Fd6e44feb`) stays labelled
 v1; v1 has no liveness deadline, no on-chain `checkSignatures`
 entrypoint, no cleanStanding attestation, and no factory. Still
-pending live, not claimed: liveness auto-fill / bonding-expiry smoke
-(the v2 live round ran with 86,400s durations and all members
-submitted), cleanStanding after a completed v2 cycle (the live
-session is still Active, so the check was skipped by design), and a
-canonical cUSDCMock test circle.
+Then a second factory
+circle (circleId 1, `0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937`,
+180s rounds) ran the full 4-round cycle to `Phase.Complete` the same
+day: bot1 ghosted Round 1, early settle reverted `RoundNotReady`,
+post-deadline settle auto-filled bot1 (tx
+`0x472206c7fccf98da9b8c7960883c7abd1b9a436ca9004cd8dbd91ac156679913`,
+`MemberAutoFilled(bot1,1)` + `RoundAutoFilled(1,1)`), every round's
+`potFull=true` was anchored on-chain with `verifyPotFull`, bot3's
+Round 3 shortfall was silently auto-covered 40 from bond (bond 50 to
+10), and at Complete the judge decrypted `cleanStanding=true` (bond
+50, unlocked dividend 13, claimable 376), bot3 decrypted
+`cleanStanding=false`, and bot2 was ACL-denied on the judge's
+standing before `grantStandingProof(bot2)` (tx
+`0x137375688396235ea32df78632b7d87bc7c0f2f541dcb9cb1adfc4e5d5744667`),
+decrypted the one bit `true` after, and stayed ACL-denied on
+`bondOf(judge)`. Winner rotation sealed. Still pending live, not
+claimed: a canonical cUSDCMock test circle,
+Goldsky pipeline run, and browser Live Mode load test + bot API
+hosting.
 
 1. **Liveness deadline + auto-fill + bonding expiry.** v2 `createCircle`
    takes `roundDuration` and `bondDuration` (seconds; short values such
@@ -86,8 +100,16 @@ canonical cUSDCMock test circle.
    events, and v2 does not pretend otherwise. Worst-case settle HCU
    with auto-fills was remeasured locally at N=8 (final round + 3
    inline auto-fills + cleanStanding: 16,922,240 tx / 3,727,032
-   depth, under the 20M / 5M caps). Live auto-fill smoke on a
-   short-duration circle is still pending.
+   depth, under the 20M / 5M caps). Proven live 17 Dec 2026 on
+   factory circle 1 (`0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937`,
+   180s rounds): bot1 ghosted Round 1 (3/4 submitted), early settle
+   reverted `RoundNotReady`, and post-deadline settle auto-filled
+   bot1 in tx
+   `0x472206c7fccf98da9b8c7960883c7abd1b9a436ca9004cd8dbd91ac156679913`
+   with `MemberAutoFilled(bot1,1)` + `RoundAutoFilled(1,1)` events
+   and `verifyPotFull(1)` anchored `true` (tx
+   `0xb24e7cd00a04747b3d43fad4d75f5dc3e3aae97947550cf5a7a59402109304be`).
+   Bonding expiry (`expireBonding`) is not yet proven live.
 2. **`verifyPotFull` with `FHE.checkSignatures`.** v1 made
    `potFullProof[round]` publicly decryptable and the relayer returned
    cleartext plus a KMS proof off-chain; v1 had no on-chain entrypoint
@@ -112,9 +134,16 @@ canonical cUSDCMock test circle.
    payout round, no dividend. There is no expiry and no un-grant.**
    Pitch: prove a zero-default ajo history to a lender or the next
    circle without revealing how urgently you ever needed the pot.
-   cleanStanding exists only after a completed v2 cycle; the live v2
-   session is still Active (Round 0 of 4 settled), so it is not a
-   readable value today. Completed-cycle live smoke still pending.
+   Proven live 17 Dec 2026 at `Phase.Complete` on factory circle 1:
+   judge decrypted `cleanStanding=true`, bond 50, unlocked dividend
+   13, claimable 376; bot3, whose bond silently auto-covered a
+   40-unit Round 3 shortfall, decrypted `cleanStanding=false` with
+   remaining bond 10. Selective disclosure proven live: bot2 was
+   ACL-denied on the judge's standing before the grant, the judge
+   sent `grantStandingProof(bot2)` (tx
+   `0x137375688396235ea32df78632b7d87bc7c0f2f541dcb9cb1adfc4e5a5744667`),
+   bot2 then decrypted exactly the one bit `true` and stayed
+   ACL-denied on `bondOf(judge)`.
 4. **Canonical cUSDCMock support (unproven live, no badge yet).** See
    the canonical-address section below. Compatibility is expected via
    the existing ERC-7984 receiver hook, but it is **not** claimed until
@@ -134,8 +163,10 @@ canonical cUSDCMock test circle.
    and discoverability value, not core protocol value; clone/proxy use
    needs a `ZamaBscConfig` compatibility check first). The demo UI adds
    a BscScan X-Ray vs Member View split panel built from the real v2
-   live proof data, with still-pending items (cleanStanding,
-   liveness smoke, cUSDCMock live test) labelled pending.
+   live proof data, including the completed factory circle 1
+   (auto-fill, cleanStanding both branches, grant), with
+   still-pending item (cUSDCMock live test) labelled pending;
+   bonding-expiry abort proven live on factory circle 3.
 
 ## Canonical BSC testnet confidential token addresses (chain 97)
 
@@ -252,8 +283,8 @@ npm test            # Hardhat mock tests
 forge test -vv      # Foundry HCU benchmarks (needs Foundry installed)
 ```
 
-Tests (17 Dec 2026, v2): 72/72 total, Hardhat 17/17, Foundry HCU 9/9,
-bot-runner 43/43, demo-ui Playwright e2e 3/3. Coverage includes the
+Tests (17 Dec 2026, v2): 92/92 total, Hardhat 17/17, Foundry HCU 9/9,
+bot-runner 63/63, demo-ui Playwright e2e 3/3. Coverage includes the
 full 4-member cycle, ACL denial (peer/outsider/submitter cannot decrypt
 a sealed bid even with the raw storage handle; peer cannot decrypt
 another member's bond; own accrued dividend undecryptable mid-cycle),
@@ -286,7 +317,7 @@ adapter wired 17 Dec 2026 (signerless encrypt + public decrypt,
 `node()` transport, bscTestnet preset; EIP-712 user decryption via a
 signer-bound instance in the operator live-round script only, never
 the shared judge API server). The mock adapter is test-only and never
-seeds a chain. Bot-runner unit tests: 43/43. See
+seeds a chain. Bot-runner unit tests: 63/63. See
 `bot-runner/README.md` and `bot-runner/LIVE-ROUND.md`.
 
 ## Deployed: BSC Testnet v2 (17 Dec 2026, current)
@@ -306,11 +337,67 @@ session + 3-bot bond 42,788 ms, 4 submissions 31,427 ms, settle
 same v2 session: judge decrypted own claimable = 0 (4,229 ms) and own
 bond = 50 (3,026 ms); peer bond, own mid-cycle accrued dividend, raw
 slot-13 sealed-bid handle, and peer claimable were all ACL-denied.
-cleanStanding was skipped by design: the session is still Active and
-the bit exists only after a completed cycle. Still pending live:
-liveness auto-fill / bonding-expiry smoke, cleanStanding
-completed-cycle smoke, canonical cUSDCMock test circle, browser Live
-Mode load test + bot API hosting.
+cleanStanding was skipped in that session by design (still Active;
+the bit exists only after a completed cycle) and was then proven
+live the same day on factory circle 1, below. Bonding-expiry abort
+also proven live the same day on factory circle 3, below. Still
+pending live: canonical cUSDCMock test circle, Goldsky
+pipeline run, browser Live Mode load test + bot API hosting.
+
+### Full live cycle: factory circle 1 to Phase.Complete (17 Dec 2026)
+
+Short-duration circle (roundDuration 180s, bondDuration 600s) created
+through the factory, tx
+`0xdd286c2e1362d66703fe1e7f78101a77aa8c1fbfe951196749be34e80ceae1de`,
+ajo `0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937`. The run was
+interrupted by an RPC timeout during the Round 1 deadline wait and
+resumed from on-chain state (`npm run live-cycle-resume`); the
+early-settle `RoundNotReady` revert was proven in the first run,
+before the deadline passed, and is not re-claimed from the resume.
+
+| Round | Settle tx | `verifyPotFull` tx (outcome `true`) | Public decrypt |
+|---|---|---|---|
+| 0 | `0x4f10237765a5d5b7978396f76400b25ac2dea0b403577ec0e63ed824f6cc8f65` | `0xdd7d28717bb638a45130ddc984caeb934c433ef1b4c5226636f31f2bbaa73d28` | `potFull=true`, 6,420 ms, 489-byte proof |
+| 1 (bot1 ghosted, auto-fill) | `0x472206c7fccf98da9b8c7960883c7abd1b9a436ca9004cd8dbd91ac156679913` | `0xb24e7cd00a04747b3d43fad4d75f5dc3e3aae97947550cf5a7a59402109304be` | `potFull=true`, 4,060 ms, 489-byte proof |
+| 2 | `0x4abb06ac91be9487f7090616f63dcd48b922a303b4579bd9d38efbb9b0ea1399` | `0x11251a16b5758aa7fb5b900d9aaeccfaaa9da3286b06e6c872aa5a79a6149837` | `potFull=true`, 3,651 ms, 489-byte proof |
+| 3 (final) | `0xbbfe54fd2c60c7d25a3327197e5347082767b0ba37af6ccc156d27fcc80595cb` | `0x7c8e05d69730ef8aef51759057a70d9294dc88e8374b1dda338043ba1d2c4ec2` | `potFull=true`, 7,212 ms, 489-byte proof |
+
+Round 1 detail: 3/4 submitted (bot1 ghosted), deadline 1797548502,
+early settle reverted `RoundNotReady`, post-deadline settle emitted
+`MemberAutoFilled(bot1,1)` + `RoundAutoFilled(1,1)`. Round 3 detail:
+bot3 had deposited 410 (50 bond + 360), so the final round silently
+auto-covered 40 from bot3's encrypted bond and the pot still cleared
+400/400. Final state `phase=Complete`, `currentRound=4`, winner
+rotation sealed. At Complete: judge decrypted `cleanStanding=true`,
+bond 50, unlocked dividend 13, claimable 376; bot3 decrypted
+`cleanStanding=false`, remaining bond 10. Selective disclosure:
+bot2 ACL-denied on `cleanStandingOf(judge)` before the grant;
+`grantStandingProof(bot2)` tx
+`0x137375688396235ea32df78632b7d87bc7c0f2f541dcb9cb1adfc4e5a5744667`
+(permanent one-bit grant); bot2 then decrypted `true` and stayed
+ACL-denied on `bondOf(judge)` (473 ms).
+
+### Bonding-expiry abort live: factory circle 3 (17 Dec 2026)
+
+Single-wallet smoke (`npm run live-bond-expiry`): factory circle 3
+`0x9EB697497Fd79815F9Ebe3CdE0b747D68c473299` (create tx
+`0x78ff2ee8b6c0e4429fee451175e7320176bf76e0ed7a6a35a1efbb7e8fb2370b`,
+bondDuration 180s), judge deposited 120 (tx
+`0x0577eca12dd5deb1176aab8d5161881483418ef2b6c33ab6299baec41d426cc1`)
+and bonded 1/4 (tx
+`0x90c28b31641480f971ff4834a2cee7834d4988998a5630ed48fdad2161a1a313`)
+while bot1/bot2/bot3 ghosted. Early `expireBonding()` reverted
+`DeadlineNotReached` with 160s left; pre-abort decrypt bond 50,
+surplus deposit 70, claimable 0. After the deadline,
+`expireBonding()` tx
+`0xf142594bfecf7f8879910c0cfab6c1a0f42128cf803c9111f655ffab6f802210`
+set `phase=Aborted` and emitted `BondingExpired(1)`.
+`reclaimBond()` tx
+`0x78c18c49b77a596192b2aedecb1b48ae2a7dab85a788a556f92276a4856d469a`
+swept bond + surplus to claimable 120 (bond 0, deposit 0), and
+`withdraw(120)` tx
+`0x2449cc8adf71558d26986906c4e42f2af8520e82740c17aa3b48f622c9cf1a76`
+recovered exactly 120/120 (final claimable 0, token balance 0 to 120).
 
 | Item | Value |
 |---|---|
@@ -321,7 +408,8 @@ Mode load test + bot API hosting.
 | AjoShield deploy tx | `0xb6d3b9563d55968c25c9d4130447272b827962516e58fbb67f05f83ba0203dfd` (3,166,886 gas) |
 | AjoShieldFactory | `0x467453E2B7193A0eb0537477F1C7899C83E58c88` ([Sourcify exact_match](https://sourcify.dev/#/lookup/0x467453E2B7193A0eb0537477F1C7899C83E58c88), [BscScan](https://testnet.bscscan.com/address/0x467453E2B7193A0eb0537477F1C7899C83E58c88)) |
 | Factory deploy tx | `0xc8b0e57bd12a03607c8806dbabf535a318fdc532be069796aae49428896f1a97` (3,500,307 gas) |
-| Live v2 factory session | `0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A` (factory `circleCount = 1`) |
+| Live v2 factory session (circle 0) | `0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A` |
+| Completed live cycle (circle 1) | `0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937`, `Phase.Complete`, auto-fill tx `0x472206c7fccf98da9b8c7960883c7abd1b9a436ca9004cd8dbd91ac156679913`, grant tx `0x137375688396235ea32df78632b7d87bc7c0f2f541dcb9cb1adfc4e5a5744667` |
 | `potFullProof[0]` handle | `0x0d1b41b669588c4efb16c792ee1d6b1cfe7bdc7229ff00000000000000610000`, publicly decrypted `true` |
 | `verifyPotFull(0)` tx | [`0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b`](https://testnet.bscscan.com/tx/0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b), outcome `true` |
 

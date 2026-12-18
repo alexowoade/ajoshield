@@ -54,7 +54,7 @@ in an external draft and rejected.
 npm install
 npm run check       # validate artifacts/ABI surface, unlocks nothing
 npm run typecheck
-npm test            # 43 unit tests: queue, keystore, adapter, runner, server, live-round helpers
+npm test            # 54 unit tests: queue, keystore, adapter, runner, server, live-round helpers
 ```
 
 Live start (v2 contracts deployed 17 Dec, SDK wired 17 Dec):
@@ -107,5 +107,16 @@ in the judge browser.
   (v1 PASS earlier 17 Dec: session
   `0xC31B974439e9f47BC14061Cf11Af827Fd6e44feb`, settle 5,343 ms.)
   Every tx pins BSC gas tip (maxFee 2 gwei, priority 1 gwei, explicit per-call gasLimit headroom (exact estimates OOG-reverted 17 Dec)).
-- Tests 43/43. Browser bundle: `cd ../demo-ui && npm run build:live`
+- Tests 63/63. Full live cycle PASS 17 Dec 2026 on factory circle 1
+  `0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937`: Round 1 deadline
+  auto-fill tx
+  `0x472206c7fccf98da9b8c7960883c7abd1b9a436ca9004cd8dbd91ac156679913`,
+  `Phase.Complete`, cleanStanding judge `true` / bot3 `false`,
+  grant tx
+  `0x137375688396235ea32df78632b7d87bc7c0f2f541dcb9cb1adfc4e5a5744667`.
+  Bonding-expiry abort PASS 17 Dec 2026 on factory circle 3
+  `0x9EB697497Fd79815F9Ebe3CdE0b747D68c473299`: early expire reverted
+  `DeadlineNotReached`, expire tx
+  `0xf142594bfecf7f8879910c0cfab6c1a0f42128cf803c9111f655ffab6f802210`,
+  recovered exactly 120/120 (see LIVE-ROUND.md). Browser bundle: `cd ../demo-ui && npm run build:live`
   builds 11MB IIFE, NOT load-tested; WASM/worker + COOP/COEP check pending.
