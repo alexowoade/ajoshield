@@ -1,7 +1,11 @@
-# AjoShield judge demo UI (walletless skeleton)
+# AjoShield judge demo UI
 
 Static site, no build step: `index.html` + `styles.css` + `app.js`.
-Deployable as-is to Cloudflare Pages (root directory `demo-ui`).
+The judge deployment is one hosted web origin,
+`https://ajoshield-api.duckdns.org`: Caddy serves `demo-ui` and
+proxies `/api/*` to the bot runner, so Live Mode connects
+same-origin with no `?api=` link. A Cloudflare Pages copy also
+exists at `https://ajoshield.pages.dev`.
 
 Built 16 Dec 2026, walletless revision same day. **Demo mode,
 honestly labelled on the page.** Clicks here are not live chain
@@ -38,10 +42,12 @@ real `window.ethereum` detection, account request, BSC testnet
 (chain 97) switch/add request, honest errors. Connecting, rejecting,
 or having no wallet never blocks or changes the guest demo. The
 **Live BSC Testnet** mode toggle lazy-loads the live bundle and
-health-checks a hosted bot API (`?api=https://...`); without one it
-stays in demo mode. Contracts and SDK are live on chain 97; browser
-load test and bot API hosting are still pending, so Live Mode from
-this page is not yet claimed proven.
+health-checks the bot API. On the hosted https site it defaults to
+the page's own origin; a valid `?api=https://...` override still
+wins, and local static serving still uses
+`?api=http://127.0.0.1:8787`. Contracts and SDK are live on
+chain 97, Chrome MetaMask Live Round 0 passed 18 Dec 2026, and the
+judge website plus bot API are hosted together on EC2.
 
 ## Privacy rule the demo must never break
 
@@ -58,8 +64,7 @@ The UI talks only to a thin `AjoClient` interface (`createCircle`,
 `faucetBond`, `submitEntry`, `settleRound`, `decryptOwn`).
 `DemoAjoClient` is the walletless default; `LiveBscAjoClient`
 (`live-client.src.ts`, built by `npm run build:live`) implements the
-same interface against the bot API, pending browser load test and
-hosting.
+same interface against the hosted bot API.
 
 ## What is real vs stubbed
 

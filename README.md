@@ -40,9 +40,10 @@ Both remaining live proofs passed on BSC Testnet (chain 97) on
    winner sealed. Canonical compatibility is therefore proven live on
    chain 97, not merely implemented.
 
-Still pending, not claimed: bot API hosting for judges (fresh circle
-per judge is proven locally, not yet one click hosted), website, video,
-X post, Goldsky pipeline run.
+Hosted for judges at https://ajoshield-api.duckdns.org: the website
+and bot API share one origin, so Live Mode connects with no extra
+link (a Cloudflare Pages copy is at https://ajoshield.pages.dev).
+Still pending, not claimed: video, X post, Goldsky pipeline run.
 
 ## Mechanics
 
@@ -112,7 +113,8 @@ standing before `grantStandingProof(bot2)` (tx
 decrypted the one bit `true` after, and stayed ACL-denied on
 `bondOf(judge)`. Winner rotation sealed. Canonical cUSDCMock and Chrome Live Round 0 both passed live
 18 Dec 2026 (see proof update above). Still pending: Goldsky
-pipeline run and bot API hosting.
+pipeline run. Judge website and bot API are hosted together at
+https://ajoshield-api.duckdns.org.
 
 1. **Liveness deadline + auto-fill + bonding expiry.** v2 `createCircle`
    takes `roundDuration` and `bondDuration` (seconds; short values such
@@ -368,8 +370,9 @@ cleanStanding was skipped in that session by design (still Active;
 the bit exists only after a completed cycle) and was then proven
 live the same day on factory circle 1, below. Bonding-expiry abort
 also proven live the same day on factory circle 3, below. Still
-Canonical and Chrome Live passed 18 Dec 2026. Still pending:
-Goldsky pipeline run and bot API hosting.
+Canonical and Chrome Live passed 18 Dec 2026. Judge website and
+bot API are hosted together at https://ajoshield-api.duckdns.org.
+Still pending: Goldsky pipeline run.
 
 ### Full live cycle: factory circle 1 to Phase.Complete (17 Dec 2026)
 

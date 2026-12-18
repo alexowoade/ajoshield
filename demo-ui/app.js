@@ -4,8 +4,8 @@
  * DEMO MODE auto-starts as Guest Member #4: no wallet, no tBNB, steps
  * click through on session state alone. Wallet connection is a real,
  * non-blocking upgrade for the live version. v2 contracts are live
- * on BSC testnet (17 Dec 2026); browser Live Mode still needs a
- * hosted bot API and load test. Sample handles are NOT ciphertexts
+ * on BSC testnet (17 Dec 2026); the hosted site and bot API now share
+ * one origin, so Live Mode needs no ?api= link. Sample handles are NOT ciphertexts
  * and nothing here presents sample data as a live chain result.
  *
  * CRITICAL privacy rule, mirroring AjoShield.sol: settle reveals ONLY
@@ -13,6 +13,26 @@
  * revealed, in demo or live. The visitor learns their outcome only by
  * decrypting their own claimable balance.
  */
+function resolveApiBase(loc) {
+  try {
+    const override = (new URLSearchParams(loc.search || '').get('api') || '').replace(/\/+$/, '');
+    // A crafted link must not point judges at an attacker API: only an
+    // https override, or http on this machine, is accepted.
+    if (/^https:\/\//.test(override) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(override)) {
+      return override.replace(/\/+$/, '');
+    }
+    // Hosted one-web deployment: Caddy serves this page and proxies
+    // /api/* to the bot runner on the same origin. The Pages mirror
+    // points at that hosted API (its origin is the CORS allowlist).
+    // Local file/static serving keeps ?api=http://127.0.0.1:8787.
+    if (loc.hostname === 'ajoshield.pages.dev') return 'https://ajoshield-api.duckdns.org';
+    if (loc.protocol === 'https:' && loc.hostname !== 'localhost' && loc.hostname !== '127.0.0.1') {
+      return loc.origin.replace(/\/+$/, '');
+    }
+  } catch { /* fall through to demo-only */ }
+  return '';
+}
+
 const CONFIG = {
   chainIdHex: '0x61', // 97 BSC testnet
   chainName: 'BNB Smart Chain Testnet',
@@ -20,10 +40,9 @@ const CONFIG = {
   pot: 400,
   contribution: 100,
   guestLabel: 'Guest Member #4 · 0xDemo…0004',
-  // Live bot API base; ?api= override must be https or localhost, else ignored
-  // (a crafted link must not point judges at an attacker API).
-  apiBase: (() => { try { const a = new URLSearchParams(window.location.search).get('api') || '';
-    return /^https:\/\//.test(a) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(a) ? a.replace(/\/+$/,'') : ''; } catch { return ''; } })(),
+  // Live bot API base: valid ?api= override wins; hosted https pages
+  // default to their own origin; local pages stay demo-only without it.
+  apiBase: typeof window !== 'undefined' ? resolveApiBase(window.location) : '',
 };
 
 function sampleHandle(seed) {
@@ -43,7 +62,7 @@ function sampleHandle(seed) {
  *   decryptOwn() -> { claimable }
  * DemoAjoClient is the walletless default. The real LiveBscAjoClient
  * lazy-loads from live-sdk.bundle.js (live-client.src.ts) against a
- * hosted bot API; the stub class below is never used in live mode.
+ * same-origin bot API; the stub class below is never used in live mode.
  */
 class DemoAjoClient {
   constructor(session) {
@@ -94,7 +113,7 @@ class DemoAjoClient {
 
 class LiveBscAjoClient {
   notWired() {
-    throw new Error('Live mode needs a hosted bot API (?api=https://...) and the live bundle. Demo mode stays fully clickable.');
+    throw new Error('Live mode needs the bot API and the live bundle. Demo mode stays fully clickable.');
   }
   async createCircle() { this.notWired(); }
   async faucetBond() { this.notWired(); }
@@ -104,7 +123,7 @@ class LiveBscAjoClient {
 }
 
 const state = {
-  mode: 'demo', // 'demo' | 'live' — live needs hosted bot API + bundle
+  mode: 'demo', // 'demo' | 'live' — live uses the bot API + bundle
   account: null, // optional wallet; never gates the demo
   ethereum: null, // EIP-6963-selected provider (MetaMask preferred)
   connecting: false,
@@ -400,7 +419,7 @@ function renderModeLabels() {
     : 'No wallet needed. You are <strong>Guest Member #4</strong> in a fresh demo circle with three bots, clean Round 0. Click through in under a minute. Connecting a wallet is an optional upgrade for the live version later; it never blocks this demo.';
   $('flowCaption').textContent = isLive()
     ? 'Live mode: real FHE transactions on BSC Testnet (chain 97) via the connected bot API and your wallet. Winner stays sealed.'
-    : 'Interactive simulation mirroring AjoShield.sol state transitions and ACL rules; switch to Live BSC Testnet with a hosted bot API to sign real FHE transactions.';
+    : 'Interactive simulation mirroring AjoShield.sol state transitions and ACL rules; switch to Live BSC Testnet to sign real FHE transactions through the hosted bot API.';
 }
 function stepError(step, err) {
   log('flowLog', (isLive() ? 'LIVE' : 'DEMO') + ' ' + step + ' failed: ' + (err && err.message ? err.message : err) + (isLive() ? ' No step was marked done and the circle state is preserved in this tab; do not reload and do not create a new circle. If MetaMask showed no prompt, unlock it, select the circle member account, click Connect wallet, then click the step again and approve each prompt.' : ''));
@@ -512,7 +531,7 @@ function resetDemo() {
 async function setMode(mode) {
   if (mode === 'live') {
     if (!(await getEthereum())) { log('modeHint','Live mode needs MetaMask (BSC Testnet 97) installed and unlocked. Staying in demo.'); return; }
-    if (!CONFIG.apiBase) { log('modeHint','Live needs ?api=https://<bot-runner-url> (or http://127.0.0.1:<port> locally). Staying in demo.'); return; }
+    if (!CONFIG.apiBase) { log('modeHint','Live needs the hosted site, or ?api=http://127.0.0.1:<port> locally. Staying in demo.'); return; }
     try {
       // Health can 503 on a flaky RPC read even with funded bots
       // (18 Dec); the server now caches/retries, and the client
@@ -565,7 +584,7 @@ async function setMode(mode) {
   state.mode = 'demo'; state.phase = 'idle'; state.client = new DemoAjoClient(state.session);
   $('modeDemoBtn').classList.add('is-on'); $('modeDemoBtn').setAttribute('aria-pressed','true');
   $('modeLiveBtn').classList.remove('is-on'); $('modeLiveBtn').setAttribute('aria-pressed','false');
-  log('modeHint','Demo mode. Live signing needs ?api= plus MetaMask on chain 97.');
+  log('modeHint','Demo mode. Live signing uses the hosted bot API plus MetaMask on chain 97.');
   renderModeLabels(); renderPeers(); render();
 }
 
@@ -688,5 +707,5 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
 
 // Exported for local logic simulation under Node; unused in browser.
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { DemoAjoClient, LiveBscAjoClient, sampleHandle, CONFIG, LIVE_PROOF, MODE_LABELS, pickEthereum, getEthereum, bindEthereum, providerId, providerLabel, walletErrorText, announcedWallets, walletDiag, isRealMetaMask, LIVE_SAVE_KEY, persistLive, readSavedLive, clearSavedLive, state };
+  module.exports = { resolveApiBase, DemoAjoClient, LiveBscAjoClient, sampleHandle, CONFIG, LIVE_PROOF, MODE_LABELS, pickEthereum, getEthereum, bindEthereum, providerId, providerLabel, walletErrorText, announcedWallets, walletDiag, isRealMetaMask, LIVE_SAVE_KEY, persistLive, readSavedLive, clearSavedLive, state };
 }
