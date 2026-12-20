@@ -276,7 +276,7 @@ settleRound in one encrypted step (no plaintext winner reveal needed).
 
 ## Honest threat model
 
-> **v3 Hardening deployed on BSC Testnet (Chain 97, Sourcify `exact_match`, blocks 149666319-149666333):** `AjoShieldFactory` `0xc37A7B8DB950537Eae87e615E7BfeE155d1Bb728` (`isCanonicalToken(cUSDCMock) = true`), `AjoCreditPassport` `0xd0DB3E45277D61573279414e71A859329f0A79F4`, and `AjoShieldRelayer` `0x53E694340aAC062deB1003AF4Fe7252C98594188`. The live bot API and demo circle remain pinned to the proven v2.1 addresses until bot-runner cutover.
+> **v3 Hardening deployed on BSC Testnet (Chain 97, Sourcify `exact_match`, blocks 149666319-149666333):** `AjoShieldFactory` `0xc37A7B8DB950537Eae87e615E7BfeE155d1Bb728` (`isCanonicalToken(cUSDCMock) = true`), `AjoCreditPassport` `0xd0DB3E45277D61573279414e71A859329f0A79F4`, and `AjoShieldRelayer` `0x53E694340aAC062deB1003AF4Fe7252C98594188`. Live canonical hardened circle `0x49aF841d1E200b18B608287a3128d1045F839174` (`createHardenedCircle` tx `0xbd06e003942ecaf08102fab0b0e85eae066ffa6392ffd9e0b06cf33a67ad708d`, `isCanonicalCircle = true`, `HardeningConfigured(2000, 3, 2, 0)`, relayer wired). The live bot API and demo circle remain pinned to the proven v2.1 addresses until bot-runner cutover.
 
 - Member addresses, membership, transaction timing and the fixed
   contribution target are public on the v2.1 live contract (Zama
