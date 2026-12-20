@@ -276,6 +276,8 @@ settleRound in one encrypted step (no plaintext winner reveal needed).
 
 ## Honest threat model
 
+> **v3 Hardening deployed on BSC Testnet (Chain 97, Sourcify `exact_match`, blocks 149666319-149666333):** `AjoShieldFactory` `0xc37A7B8DB950537Eae87e615E7BfeE155d1Bb728` (`isCanonicalToken(cUSDCMock) = true`), `AjoCreditPassport` `0xd0DB3E45277D61573279414e71A859329f0A79F4`, and `AjoShieldRelayer` `0x53E694340aAC062deB1003AF4Fe7252C98594188`. The live bot API and demo circle remain pinned to the proven v2.1 addresses until bot-runner cutover.
+
 - Member addresses, membership, transaction timing and the fixed
   contribution target are public on the v2.1 live contract (Zama
   encrypts amounts and balances, not addresses). On `feat/v3-hardening`,
