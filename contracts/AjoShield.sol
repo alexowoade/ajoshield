@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {FHE, ebool, euint8, euint64, externalEuint64} from "@fhevm/solidity/lib/FHE.sol";
+import {FHE, ebool, euint8, euint16, euint64, externalEuint64} from "@fhevm/solidity/lib/FHE.sol";
+
+interface IAjoCreditPassport {
+    function recordStanding(address member, ebool standing) external;
+}
 import {ZamaBscConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
 import {IConfidentialToken} from "./IConfidentialToken.sol";
 import {IERC7984Receiver} from "./AjoTestToken.sol";
@@ -117,6 +121,7 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
     event RoundAutoFilled(uint256 indexed round, uint256 count);
     event PotFullVerified(uint256 indexed round, bool potFull);
     event StandingProofGranted(address indexed member, address indexed verifier);
+    event StandingPublishedToPassport(address indexed member, address indexed passport);
 
     error WrongPhase();
     error BadMemberCount();
@@ -132,6 +137,7 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
     error BondingDeadlinePassed();
     error RoundNotSettled();
     error TooManyAutoFills(uint256 missing);
+    error UnauthorizedHandle();
 
     modifier onlyMember() {
         if (memberIndexPlusOne[msg.sender] == 0) revert NotMember();
@@ -278,6 +284,7 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
         bytes calldata
     ) external returns (ebool) {
         require(msg.sender == address(token), "only token");
+        if (!FHE.isSenderAllowed(amount)) revert UnauthorizedHandle();
         _deposit[from] = FHE.isInitialized(_deposit[from]) ? FHE.add(_deposit[from], amount) : amount;
         FHE.allowThis(_deposit[from]);
         FHE.allow(_deposit[from], from);
@@ -383,21 +390,30 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
             emit RoundAutoFilled(currentRound, filled);
         }
 
-        // Pot and highest sealed bid (ties: earliest member wins).
+        // Pot and highest sealed bid with encrypted uniform random tie-breaking.
+        // Only still-eligible members compete; equal bids (including all-zero
+        // rounds) break via FHE.randEuint16() so seat order grants no advantage.
         euint64 pot = FHE.asEuint64(0);
         euint64 winningBid = FHE.asEuint64(0);
+        euint16 winningRand = FHE.asEuint16(0);
         euint8 winnerIdx = FHE.asEuint8(0);
         ebool winnerFound = FHE.asEbool(false);
         for (uint256 i = 0; i < n; i++) {
-            pot = FHE.add(pot, _roundContribution[members[i]]);
-            // Default winner: first still-eligible member, so an all-zero
-            // bid round rotates fairly instead of repeating member 0.
-            ebool firstEligible = FHE.and(FHE.not(winnerFound), FHE.not(_hasWon[members[i]]));
-            winnerIdx = FHE.select(firstEligible, FHE.asEuint8(uint8(i)), winnerIdx);
+            address m = members[i];
+            pot = FHE.add(pot, _roundContribution[m]);
+            ebool eligible = FHE.not(_hasWon[m]);
+            euint64 bid = _roundBid[m];
+            euint16 r = FHE.randEuint16();
+
+            ebool firstEligible = FHE.and(FHE.not(winnerFound), eligible);
+            ebool higherBid = FHE.gt(bid, winningBid);
+            ebool tiedBetterRand = FHE.and(FHE.eq(bid, winningBid), FHE.gt(r, winningRand));
+            ebool takesLead = FHE.and(eligible, FHE.or(firstEligible, FHE.or(higherBid, tiedBetterRand)));
+
             winnerFound = FHE.or(winnerFound, firstEligible);
-            ebool higher = FHE.gt(_roundBid[members[i]], winningBid);
-            winningBid = FHE.select(higher, _roundBid[members[i]], winningBid);
-            winnerIdx = FHE.select(higher, FHE.asEuint8(uint8(i)), winnerIdx);
+            winningBid = FHE.select(takesLead, bid, winningBid);
+            winningRand = FHE.select(takesLead, r, winningRand);
+            winnerIdx = FHE.select(takesLead, FHE.asEuint8(uint8(i)), winnerIdx);
         }
         // A discount can never exceed the pot.
         winningBid = FHE.min(winningBid, pot);
@@ -510,6 +526,18 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
         if (verifier == address(0)) revert ZeroAddress();
         FHE.allow(_cleanStanding[msg.sender], verifier);
         emit StandingProofGranted(msg.sender, verifier);
+    }
+
+    /// @notice Publish your encrypted cleanStanding bit to an isolated
+    /// AjoCreditPassport contract for time-bounded, revocable Zama v0.14
+    /// delegated user decryption without exposing claimableOf or bondOf.
+    function publishStandingToPassport(address passport) external onlyMember {
+        if (phase != Phase.Complete) revert WrongPhase();
+        if (passport == address(0)) revert ZeroAddress();
+        ebool standing = _cleanStanding[msg.sender];
+        FHE.allowTransient(standing, passport);
+        IAjoCreditPassport(passport).recordStanding(msg.sender, standing);
+        emit StandingPublishedToPassport(msg.sender, passport);
     }
 
     /// @notice Withdraw an encrypted amount from claimable (+ unlocked
