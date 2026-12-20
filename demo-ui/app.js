@@ -600,8 +600,11 @@ const LIVE_PROOF = {
   ajo: '0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A',
   potFullHandle: '0x0d1b41b669588c4efb16c792ee1d6b1cfe7bdc7229ff00000000000000610000',
   publicRows: [
+    ['v2.1 Factory (Sourcify exact_match)', '0x8A9D00936E2a55923A3E1C1d9b77f44382B4d4BC (WrappersRegistry verified)'],
+    ['v2.1 Credit Passport (isolated v0.14)', '0x3Bc08e928fF8657b31161C1DC62B7da68677CC6f (zero AjoShield blast radius)'],
+    ['v2.1 Canonical cUSDCMock circle (live)', '0xE0ec8Bf99007800800005A9E63393B2f4013E8F0, isCanonicalCircle = true, verifyPotFull tx 0xab720ebb995606aae03edc5b9c9838627cfcf9cd68965111c255bd4a279167fa, blind withdraw(361) tx 0xe9143e913d2e31be82cff108248cc7b1976a7d4b2b12cf3c8f9457e1a9a72d8e'],
     ['Circle (live v2 factory session)', '0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A'],
-    ['Factory', '0x467453E2B7193A0eb0537477F1C7899C83E58c88'],
+    ['Factory (v2 baseline)', '0x467453E2B7193A0eb0537477F1C7899C83E58c88'],
     ['Completed cycle (factory circle 1)', '0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937, phase Complete, currentRound = 4'],
     ['Token (v2 AjoTestToken)', '0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B'],
     ['roundSettled[0]', 'true (currentRound = 1)'],
@@ -615,6 +618,8 @@ const LIVE_PROOF = {
     ['Bonding-expiry abort (live circle 3)', '0x9EB697497Fd79815F9Ebe3CdE0b747D68c473299, 1/4 bonded, early expire reverted DeadlineNotReached, expire tx 0xf142594bfecf7f8879910c0cfab6c1a0f42128cf803c9111f655ffab6f802210 phase Aborted, reclaim 120, withdraw recovered 120/120'],
   ],
   memberRows: [
+    ['v2.1 Canonical payout + tie-break (live)', 'claimableOf 361 -> 0 after blind withdraw(361); FHE.randEuint16() uniform tie-breaking active'],
+    ['v2.1 Delegated Credit Passport (v0.14)', 'AjoCreditPassport 0x3Bc0…CC6f isolates cleanStanding for time-bounded revocable IACL delegation'],
     ['Own claimable (user-decrypted live)', '0'],
     ['Own bond (user-decrypted live)', '50'],
     ['Peer claimable / bond', 'ACL DENIED'],
@@ -694,12 +699,61 @@ function wire() {
   renderModeLabels();
   renderPeers();
   renderXray();
+  wireV21Panels();
   render(); // auto-start: Guest Member #4, Step 1 clickable on arrival
   // Reload rescue: a saved live circle in this tab re-enters Live
   // automatically (health + bundle), restoring phase and session.
   if (CONFIG.apiBase && readSavedLive()) void setMode('live');
   window.dispatchEvent(new Event('eip6963:requestProvider'));
   bindAccountsChanged(pickEthereum());
+}
+
+function wireV21Panels() {
+  const demos = {
+    'peer-bid': 'ACL DENIED (demo): bot1 raw slot-13 _roundBid handle has zero member ACL — peers and outsiders cannot decrypt losing bids.',
+    'own-bid': 'ACL DENIED (demo): even your own slot-13 _roundBid handle carries zero ACL — receipt-free coercion resistance prevents proving a bid.',
+    'peer-claimable': 'ACL DENIED (demo): bot1 claimableOf handle is private to bot1 only — winner stays sealed after settleRound().',
+    'verify-pot': 'ON-CHAIN VERIFIED (demo mirror of v2.1 live circle 0xE0ec…E8F0): potFullVerified[0]=true, outcome=true, isCanonicalCircle=true.',
+  };
+  document.querySelectorAll('[data-attack]').forEach((btn) => btn.addEventListener('click', async () => {
+    const kind = btn.dataset.attack;
+    if (!isLive()) return log('attackLog', demos[kind] || 'Checked.');
+    if (!state.client?.ajoAddress || !state.client?.runXrayAttack) return log('attackLog', 'LIVE: create a live circle and submit Step 3 first.');
+    btn.disabled = true; log('attackLog', 'LIVE: running Chain 97 threat-model check (' + kind + ')…');
+    try { const r = await state.client.runXrayAttack(kind); log('attackLog', r.error + (r.handle ? ' Handle ' + r.handle : '')); }
+    catch (e) { log('attackLog', 'LIVE check failed: ' + (e?.message || e)); }
+    finally { btn.disabled = false; }
+  }));
+  const runPassport = async (mode) => {
+    const v = ($('verifierInput')?.value || '').trim();
+    const ttl = Number($('ttlSelect')?.value || 24);
+    if (!/^0x[a-fA-F0-9]{40}$/.test(v)) return log('passportLog', 'Enter a valid 0x lender/verifier address first.');
+    if (!isLive()) return log('passportLog', mode === 'del'
+      ? 'DEMO v0.14 delegation: published cleanStanding to AjoCreditPassport (0x3Bc0…CC6f) for ' + short(v) + ' (' + ttl + 'h). Blast radius on AjoShield = 0 handles.'
+      : 'DEMO v0.14 revocation: revoked ' + short(v) + ' on AjoCreditPassport (expiry -> 0).');
+    const fn = mode === 'del' ? state.client?.publishAndDelegatePassport : state.client?.revokePassportDelegation;
+    if (!fn || (mode === 'del' && !state.client?.ajoAddress)) return log('passportLog', 'LIVE: connect Live BSC Testnet and complete a circle first.');
+    const btn = $(mode === 'del' ? 'delegatePassportBtn' : 'revokePassportBtn');
+    btn.disabled = true;
+    try {
+      const r = mode === 'del' ? await state.client.publishAndDelegatePassport(v, ttl) : await state.client.revokePassportDelegation(v);
+      log('passportLog', mode === 'del'
+        ? 'LIVE v0.14 delegated on AjoCreditPassport to ' + short(v) + ' for ' + ttl + 'h (tx ' + short(r.delegateTx) + '). AjoShield handles remain sealed.'
+        : 'LIVE v0.14 delegation revoked for ' + short(v) + ' (tx ' + short(r.txHash) + ').');
+    } catch (e) { log('passportLog', 'LIVE passport action failed: ' + (e?.message || e)); }
+    finally { btn.disabled = false; }
+  };
+  $('delegatePassportBtn')?.addEventListener('click', () => runPassport('del'));
+  $('revokePassportBtn')?.addEventListener('click', () => runPassport('rev'));
+  $('shieldUsdcBtn')?.addEventListener('click', async () => {
+    const amt = Number($('wrapAmountInput')?.value || 450);
+    if (!isLive()) return log('wrapperLog', 'DEMO ERC-7984 wrap: simulated USDCMock.mint(' + amt + ') -> approve -> cUSDCMock.wrap(' + amt + ') (rate 1:1).');
+    if (!state.client?.shieldCanonicalUsdc) return log('wrapperLog', 'LIVE: switch to Live BSC Testnet with MetaMask connected first.');
+    const btn = $('shieldUsdcBtn'); btn.disabled = true;
+    try { const r = await state.client.shieldCanonicalUsdc(amt); log('wrapperLog', 'LIVE wrapped ' + r.amount + ' USDCMock -> cUSDCMock (wrap tx ' + short(r.wrapTx) + ').'); }
+    catch (e) { log('wrapperLog', 'LIVE wrap failed: ' + (e?.message || e)); }
+    finally { btn.disabled = false; }
+  });
 }
 
 if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', wire);
