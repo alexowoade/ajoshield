@@ -6,12 +6,12 @@
 
 Four people save $100 each round into a $400 pot. One takes it each round, until all have had a turn. It's called Ajo in Nigeria, Chit Fund in India, Hui in China, Tanda in Latin America, and ROSCAs globally.
 
-Traditional Ajo and Tanda use fixed turns, while Chit Funds and Hui run open auctions. AjoShield brings encrypted bidding to any circle: need cash early? Offer a discount—take $360 now and share $40 with the group. The highest discount wins, and patient members earn extra. Bids stay encrypted, so nobody learns who needed cash urgently and no organizer can cheat.
+Traditional Ajo and Tanda use fixed turns, while Chit Funds and Hui run open auctions. AjoShield brings encrypted bidding to any circle. Need cash early? Offer a discount: take $360 now and share $40 with the group. The highest discount wins, and patient members earn extra. Bids stay encrypted, so nobody learns who needed cash urgently and no organizer can cheat.
 
 ### Under the hood
 
 - Zama FHE compares encrypted bids without opening them
-- Losing bids decrypt for nobody—not even the bidder
+- Losing bids decrypt for nobody, not even the bidder
 - Encrypted random tie-break (`FHE.randEuint16`)
 - Silent-zero withdrawals (decoy calls never revert, supporting same-schedule cover)
 - Silent bond cover for a short month
@@ -240,19 +240,19 @@ warning).
 
 ## Contracts
 
-- `contracts/AjoShield.sol` — circle state machine (4-8 members):
+- `contracts/AjoShield.sol` - circle state machine (4-8 members):
   `createCircle` → `postBond`/`postBondFromDeposit` →
   `submit`/`submitFromDeposit` → `settleRound` (repeat N rounds) →
   `withdraw`, `reclaimBond`. Implements the ERC-7984 receiver hook;
   deposits credit the **actual** transferred amount (ERC-7984 transfers
   silently move zero on insufficient balance, never revert).
-- `contracts/AjoTestToken.sol` — minimal ERC-7984-interface test token
+- `contracts/AjoTestToken.sol` - minimal ERC-7984-interface test token
   with open `faucetMint` for judges. Why not OpenZeppelin
   confidential-contracts? Checked 16 Dec 2026: latest 0.5.3
   peer-depends on fhevm-solidity 0.11.1, incompatible with resolved
   0.14.9 carrying `ZamaBscConfig`. TODO 22 Dec workshop: canonical BSC
   testnet cUSDT/wrapper addresses and OZ compatibility; swap then.
-- `contracts/IConfidentialToken.sol` — token seam. No token address is
+- `contracts/IConfidentialToken.sol` - token seam. No token address is
   hardcoded; unverified addresses stay TODO, never invented.
 
 Name mapping vs early proposal sketches: joinCircle = createCircle +
