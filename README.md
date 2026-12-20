@@ -6,7 +6,7 @@
 
 Four people save $100 each round into a $400 pot. One takes it each round, until all have had a turn. It's called Ajo in Nigeria, Chit Fund in India, Hui in China, Tanda in Latin America, and ROSCAs globally.
 
-Need cash early? Offer a discount: take $360 now and share $40 with the group. The highest discount wins, and patient members earn extra. Bids stay encrypted, so nobody learns who was desperate and no organizer can cheat.
+Need cash early? Offer a discount: take $360 now and share $40 with the group. The highest discount wins, and patient members earn extra. Bids stay encrypted, so nobody learns who needed cash urgently and no organizer can cheat.
 
 ### Under the hood
 
