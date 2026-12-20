@@ -1,17 +1,25 @@
 # AjoShield
 
-**The sealed-bid urgency market inside the savings circle where need stays private.**
+**A savings circle with encrypted bids for early cash, so urgent need stays secret.**
 
-Ajo in Lagos, tanda in Texas, sou-sou in Toronto, pardner in London. Same
-circle, same private need. Built for the BNB Chain Privacy Hackathon,
-Zama track (confidential finance on BNB Smart Chain testnet). Submit by
-16 Jan 2027 00:59 WAT.
+> **Live Demo:** https://ajoshield.pages.dev · **Tests:** 111/111 passing · **BSC Testnet (Chain 97) v2.1 (Sourcify `exact_match`):** Factory `0x8A9D00936E2a55923A3E1C1d9b77f44382B4d4BC` · Isolated Credit Passport `0x3Bc08e928fF8657b31161C1DC62B7da68677CC6f` · Canonical `cUSDCMock` Circle `0xE0ec8Bf99007800800005A9E63393B2f4013E8F0`
 
-Each round, every member submits an encrypted contribution and a sealed
-discount bid: the discount they accept to take the pot now (discount =
-interest, shared-back discount = dividend, pot = credit, bond =
-collateral). Highest discount wins, losing bids stay sealed forever, so
-nobody learns who needed money urgently.
+Four people save $100 each round into a $400 pot. One takes it each round, until all have had a turn. It's called Ajo in Nigeria, Chit Fund in India, Hui in China, Tanda in Latin America, and ROSCAs globally.
+
+Need cash early? Offer a discount: take $360 now and share $40 with the group. The highest discount wins, and patient members earn extra. Bids stay encrypted, so nobody learns who was desperate and no organizer can cheat.
+
+### Under the hood
+
+- Zama FHE compares encrypted bids without opening them
+- Losing bids decrypt for nobody—not even the bidder
+- Encrypted random tie-break (`FHE.randEuint16`)
+- Silent-zero withdrawals (decoy calls never revert, supporting same-schedule cover)
+- Silent bond cover for a short month
+- Isolated, time-limited, revocable Credit Passport (`AjoCreditPassport`) that proves clean payment and nothing else
+- BSC Testnet 97, canonical ERC-7984 `cUSDCMock` (`ConfidentialTokenWrappersRegistry` verified)
+- Public `potFull` proof anchored on-chain via `verifyPotFull` (`FHE.checkSignatures`)
+
+**Privacy boundary:** The winner is never published; member addresses and transaction timing remain public on-chain.
 
 ## Live proof update, 18 Dec 2026: Chrome Live + canonical cUSDCMock PASS
 
