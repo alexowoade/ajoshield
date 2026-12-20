@@ -288,7 +288,7 @@ settleRound in one encrypted step (no plaintext winner reveal needed).
 - Withdrawal timing and amounts chosen can partially leak; chunked
   withdrawals help, they do not erase it.
 - The bond caps default after an early win; it does not eliminate it.
-  Reputation and group enforcement still matter, as in real ajo.
+  Reputation and group enforcement still matter, as in real-world savings circles.
 - Test token faucet is open by design for judges; it is not a real
   asset. Real-money use needs identity, off-ramp and compliance work
   this hackathon build does not claim.
