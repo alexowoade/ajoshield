@@ -277,18 +277,33 @@ settleRound in one encrypted step (no plaintext winner reveal needed).
 ## Honest threat model
 
 - Member addresses, membership, transaction timing and the fixed
-  contribution target are public. Zama encrypts amounts and balances,
-  not addresses.
+  contribution target are public on the v2.1 live contract (Zama
+  encrypts amounts and balances, not addresses). On `feat/v3-hardening`,
+  `AjoShieldRelayer.submitRelayedBidsBatch` batches EIP-712 signed bids
+  into one atomic transaction, `setStealthRecipient` routes ERC-7984
+  payouts to unlinked addresses, and `submitWithZkMembership` provides
+  an `IZkMembershipVerifier` hook with nullifier replay protection.
 - Each member learns their own claimable change, so the winner knows
   they won; nobody else learns who won from chain data. Social
-  inference inside a small circle is out of scope.
+  inference inside a small circle remains fundamentally out of scope.
 - Aggregate dividend total is visible to each member at cycle end; if
-  only one member ever bid desperately, the total hints at it.
-  Individual rounds and losing bids stay sealed.
-- Withdrawal timing and amounts chosen can partially leak; chunked
-  withdrawals help, they do not erase it.
+  only one member ever offered a large discount for early cash, the
+  total can hint at it. Individual rounds and losing bids stay sealed.
+  On `feat/v3-hardening`, FHE `maxDiscountBps` caps extreme bids and
+  `reserveShift` diverts a slice of the winning discount into
+  `_reservePool` (swept at cycle end via `sweepReserve()` with zero
+  locked dust).
+- Withdrawal timing and amounts chosen can partially leak when members
+  withdraw individually. On `feat/v3-hardening`, permissionless
+  `distributeRoundBatch()` executes branchless ERC-7984 transfers to
+  every member in one transaction (winner receives net payout,
+  non-winners receive encrypted zero; 3,048,000 tx HCU at N=8).
 - The bond caps default after an early win; it does not eliminate it.
-  Reputation and group enforcement still matter, as in real-world savings circles.
+  On `feat/v3-hardening`, `holdbackShift` escrows a slice of early-round
+  payouts that auto-slashes after bond exhaustion, and `passportGate`
+  zeroes unproven wallets' bids during early rounds using
+  `AjoCreditPassport`. Reputation and group enforcement still matter, as
+  in real-world savings circles.
 - Test token faucet is open by design for judges; it is not a real
   asset. Real-money use needs identity, off-ramp and compliance work
   this hackathon build does not claim.
