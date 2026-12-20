@@ -7,7 +7,7 @@
 <meta name="description" content="A savings circle with encrypted bids for early cash, so urgent need stays secret. Powered by Zama FHE on BNB Chain.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23d4af37'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
-<style>body{overflow-wrap:anywhere}table{display:block;overflow-x:auto}</style></head>
+</head>
 <body>
 <header class="topbar">
   <div class="brand">AjoShield</div>
@@ -56,36 +56,10 @@
     <p class="log" id="flowLog" aria-live="polite" data-testid="status-bar">Idle - Guest Member #4 ready. Step 1 is clickable now, no wallet, no tBNB, no setup.</p>
   </section>
 
-  <section class="panel">
-    <h2>How it works</h2>
-    <div class="mech">
-      <article><h3>Sealed bids</h3><p>Discount bid = interest. Shared-back discount = dividend. Pot = credit. Bond = collateral. Losing bids never open.</p></article>
-      <article><h3>Silent bond auto-cover</h3><p>Contribute short and the contract tops up from your encrypted bond. The round clears, nobody knows who had a rough month, until a bond exhausts.</p></article>
-      <article><h3>Oblivious payout</h3><p>Settlement credits everyone in one transaction; only the winner's balance jumps. No public winner, no plaintext finalize step.</p></article>
-      <article><h3>Cycle-end dividends</h3><p>Dividend shares accrue encrypted and unlock only after the final round, so nobody back-calculates a round's winning discount.</p></article>
-    </div>
-  </section>
-
-  <section class="panel">
-    <h2>Who can decrypt what</h2>
-    <table class="acl">
-      <thead><tr><th>Handle</th><th>You</th><th>Peers</th><th>Public</th></tr></thead>
-      <tbody>
-        <tr><td>Your bond / deposit / claimable</td><td>yes, own only</td><td>no</td><td>no</td></tr>
-        <tr><td>Accrued dividend</td><td>after final round</td><td>no</td><td>no</td></tr>
-        <tr><td>Sealed bids</td><td><strong>nobody</strong></td><td>no</td><td>no</td></tr>
-        <tr><td>Who already won</td><td><strong>nobody</strong></td><td>no</td><td>no</td></tr>
-        <tr><td>Pot-full proof</td><td>yes</td><td>yes</td><td>yes, by design</td></tr>
-        <tr><td>Credit Passport (<code>cleanStanding</code>)</td><td>yes</td><td>no</td><td>time-bounded v0.14 lender only</td></tr>
-      </tbody>
-    </table>
-  </section>
-
   <section class="panel"><h2>Honest status</h2>
     <p class="honest-note">AjoShield v2.1 is deployed and Sourcify <code>exact_match</code>-verified on BSC Testnet (Chain 97) with canonical ERC-7984 <code>cUSDCMock</code>. By default, this page runs in walletless demo mode (no transactions sent); switch to <strong>Live BSC Testnet</strong> to send real Chain 97 testnet transactions through our same-origin bot API.</p>
   </section>
 
-  <details class="panel"><summary><strong>Verify it yourself</strong></summary>
   <section class="grid">
     <article class="panel">
       <h2><span>Peek at peers</span> <span class="tag" id="peekTag" data-testid="status-badge" data-badge>sample handles</span></h2>
@@ -132,7 +106,31 @@
     <p class="small">Walletless demo above stays the default. This panel sends no transaction and needs no wallet; it displays recorded live v2 proof (factory registry, on-chain <code>verifyPotFull</code> every round, deadline auto-fill, cleanStanding at cycle end, and bonding-expiry abort included) and canonical cUSDCMock Round 0 PASS 18 Dec 2026, circle 0x0AB70a0E792F8Eda077B2515EC79FB3610cDa84c, claimable 361 withdrawn to 0.</p>
   </section>
 
-  </details>
+  <section class="panel">
+    <h2>How it works</h2>
+    <div class="mech">
+      <article><h3>Sealed bids</h3><p>Discount bid = interest. Shared-back discount = dividend. Pot = credit. Bond = collateral. Losing bids never open.</p></article>
+      <article><h3>Silent bond auto-cover</h3><p>Contribute short and the contract tops up from your encrypted bond. The round clears, nobody knows who had a rough month, until a bond exhausts.</p></article>
+      <article><h3>Oblivious payout</h3><p>Settlement credits everyone in one transaction; only the winner's balance jumps. No public winner, no plaintext finalize step.</p></article>
+      <article><h3>Cycle-end dividends</h3><p>Dividend shares accrue encrypted and unlock only after the final round, so nobody back-calculates a round's winning discount.</p></article>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Who can decrypt what</h2>
+    <table class="acl">
+      <thead><tr><th>Handle</th><th>You</th><th>Peers</th><th>Public</th></tr></thead>
+      <tbody>
+        <tr><td>Your bond / deposit / claimable</td><td>yes, own only</td><td>no</td><td>no</td></tr>
+        <tr><td>Accrued dividend</td><td>after final round</td><td>no</td><td>no</td></tr>
+        <tr><td>Sealed bids</td><td><strong>nobody</strong></td><td>no</td><td>no</td></tr>
+        <tr><td>Who already won</td><td><strong>nobody</strong></td><td>no</td><td>no</td></tr>
+        <tr><td>Pot-full proof</td><td>yes</td><td>yes</td><td>yes, by design</td></tr>
+        <tr><td>Credit Passport (<code>cleanStanding</code>)</td><td>yes</td><td>no</td><td>time-bounded v0.14 lender only</td></tr>
+      </tbody>
+    </table>
+  </section>
+
   <section class="panel">
     <h2>Honest limits</h2>
     <ul class="limits">
