@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AjoShield — the savings circle where need stays private</title>
-<meta name="description" content="Sealed-bid ajo savings circle on BNB Chain with Zama FHE. Losing bids stay sealed forever.">
+<title>AjoShield — Confidential Blind-Auction ROSCA & Private Credit Protocol</title>
+<meta name="description" content="Organizer-free confidential blind-auction ROSCA and isolated v0.14 Credit Passport on BNB Chain with Zama FHE. Losing bids stay sealed forever.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23d4af37'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -17,12 +17,12 @@
 
 <main>
   <section class="hero">
-    <p class="kicker">Ajo in Lagos · tanda in Texas · sou-sou in Toronto · pardner in London</p>
-    <h1>The savings circle where need stays private.</h1>
-    <p class="pain">Every month, millions of people pool money with people they trust and take turns receiving the pot. But in a normal circle, everyone sees who is desperate. Ask to take the pot early and the whole group learns your business.</p>
-    <p class="pain">AjoShield seals that moment. You bid the discount you accept to take the pot now. The highest bid wins, the discount is shared back, and <strong>losing bids stay sealed forever</strong>. Nobody learns who needed money urgently, or how urgently.</p>
-    <p class="memorable">Same circle, same private need.</p>
-    <p class="proof-chips"><span>Live Round 0 ✓</span><span>Canonical cUSDCMock ✓</span><span>92/92 tests</span><span>Winner sealed</span></p>
+    <p class="kicker">Ajo · Indian Chit Funds · Brazilian Consórcios · Chinese Hui · Tandas</p>
+    <h1>Confidential blind-auction ROSCA where urgency stays sealed.</h1>
+    <p class="pain">Savings apps hide balances. AjoShield hides who needed liquidity. Across multi-billion-dollar global bidding circles, members offer a discount to take the pooled pot early while patient members earn yield—yet public bidding exposes financial distress and lets organizers manipulate outcomes.</p>
+    <p class="pain">AjoShield v2.1 runs the entire discount auction under Zama FHE: <strong>zero-ACL receipt-free bids</strong> (not even the bidder can reveal a losing bid to a coercer), <strong>FHE.randEuint16() uniform tie-breaking</strong>, <strong>silent-zero blind withdrawals</strong>, and an <strong>isolated v0.14 Credit Passport</strong>.</p>
+    <p class="memorable">Organizer-free price discovery. Zero-shame credit.</p>
+    <p class="proof-chips"><span>v2.1 Chain 97 ✓</span><span>Canonical cUSDCMock ✓</span><span>111/111 tests</span><span>Sourcify exact_match</span></p>
     <p><a class="btn btn-cta" href="#live-touch">Try the sealed bid</a></p>
     <div class="hero-visual" aria-label="Four members around a sealed pot of 400">
       <span class="member">You<br><small>bid sealed</small></span><span class="member">Bot 1<br><small>bid sealed</small></span>
@@ -57,7 +57,7 @@
   </section>
 
   <section class="panel"><h2>Honest status</h2>
-    <p class="honest-note">Honest status: v2 contracts are deployed and exact_match-verified on BSC Testnet (chain 97), a full live v2 Round 0 passed 17 Dec 2026 through the factory (session 0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A, settle 7.6s, public decrypt potFull=true, on-chain verifyPotFull anchored), and a second factory circle (0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937) completed all 4 rounds the same day: deadline auto-fill for a ghosting member, silent bond auto-cover, cleanStanding proven both ways, winner rotation sealed. This page itself is still a walletless demo you can click through now; The default below is a walletless demo and its clicks send no transactions. Live BSC Testnet mode, when a bot API is connected, sends real chain-97 testnet transactions; a full Chrome MetaMask live Round 0 passed 18 Dec 2026 through the factory (circle 0x7114c5895E9D5A435889ABb7A0AD42edA5212762: factory create + 3 bot bonds, wallet faucet/deposit/bond, sealed bid 40, 4/4 sealed entries, settle, potFull=true anchored on-chain, EIP-712 payout decrypt 361, and live KMS ACL DENIED on a peer bid handle). Canonical cUSDCMock Round 0 also passed live 18 Dec 2026 (circle 0x0AB70a0E792F8Eda077B2515EC79FB3610cDa84c, claimable 361 withdrawn to 0, peer ACL-denied). The judge website is hosted at ajoshield.pages.dev and Live mode connects same-origin through its server-side API proxy, with no extra link.</p>
+    <p class="honest-note">Honest status: v2.1 contracts are deployed and Sourcify exact_match-verified on BSC Testnet (chain 97): AjoShieldFactory 0x8A9D00936E2a55923A3E1C1d9b77f44382B4d4BC, isolated AjoCreditPassport 0x3Bc08e928fF8657b31161C1DC62B7da68677CC6f, and live canonical ERC-7984 cUSDCMock circle 0xE0ec8Bf99007800800005A9E63393B2f4013E8F0 (isCanonicalCircle=true, FHE.randEuint16() tie-breaker, handle-injection guards, verifyPotFull tx 0xab720ebb...67fa, blind withdraw(361) tx 0xe9143e91...72d8e). Historical v2 baseline preserved below: v2 contracts were deployed and exact_match-verified on BSC Testnet (chain 97), a full live v2 Round 0 passed 17 Dec 2026 through the factory (session 0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A, settle 7.6s, public decrypt potFull=true, on-chain verifyPotFull anchored), and a second factory circle (0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937) completed all 4 rounds the same day: deadline auto-fill for a ghosting member, silent bond auto-cover, cleanStanding proven both ways, winner rotation sealed. This page itself is still a walletless demo you can click through now; The default below is a walletless demo and its clicks send no transactions. Live BSC Testnet mode, when a bot API is connected, sends real chain-97 testnet transactions; a full Chrome MetaMask live Round 0 passed 18 Dec 2026 through the factory (circle 0x7114c5895E9D5A435889ABb7A0AD42edA5212762: factory create + 3 bot bonds, wallet faucet/deposit/bond, sealed bid 40, 4/4 sealed entries, settle, potFull=true anchored on-chain, EIP-712 payout decrypt 361, and live KMS ACL DENIED on a peer bid handle). Canonical cUSDCMock Round 0 also passed live 18 Dec 2026 (circle 0x0AB70a0E792F8Eda077B2515EC79FB3610cDa84c, claimable 361 withdrawn to 0, peer ACL-denied). The judge website is hosted at ajoshield.pages.dev and Live mode connects same-origin through its server-side API proxy, with no extra link.</p>
   </section>
 
   <section class="grid">
@@ -67,6 +67,7 @@
       <ul class="handles" id="peerHandles"></ul>
       <p class="log" id="peekLog" aria-live="polite" data-testid="status-bar">Idle — no peek attempted yet. Pick a peer and try.</p>
       <p class="small">Why it fails: bids carry no member ACL at all, not even for their own submitter. Our ACL denial test reads the raw storage handle and proves decryption is denied to peer, outsider, and submitter.</p>
+      <div class="v21-subblock"><h3>4-Test Chain X-Ray Attack Console</h3><div class="btn-row"><button class="btn btn-ghost" type="button" data-attack="peer-bid">1. Peer bid (slot 13)</button><button class="btn btn-ghost" type="button" data-attack="own-bid">2. Own bid coercion</button><button class="btn btn-ghost" type="button" data-attack="peer-claimable">3. Peer claimable</button><button class="btn btn-ghost" type="button" data-attack="verify-pot">4. Pot &amp; registry</button></div><p class="log" id="attackLog" aria-live="polite" data-testid="status-bar">Idle — run any of the 4 live/demo threat-model checks above.</p></div>
     </article>
 
     <article class="panel">
@@ -83,6 +84,11 @@
     </article>
   </section>
 
+
+  <section class="grid v21-grid">
+    <article class="panel" id="passport-panel"><h2><span>v0.14 Credit Passport</span> <span class="tag" data-testid="status-badge" data-badge>isolated ACL</span></h2><p>Publishes only your encrypted <code>cleanStanding</code> bit to standalone <code>AjoCreditPassport</code> (<code>0x3Bc0…CC6f</code>) for time-bounded, revocable Zama v0.14 delegation without exposing <code>claimableOf</code> or <code>bondOf</code> on <code>AjoShield</code>.</p><div class="form-row"><input id="verifierInput" class="txt-input" type="text" value="0x5c6dA4F70fdBE0E265C382B123860e75757f72c8" aria-label="Lender verifier address"><select id="ttlSelect" class="txt-input" aria-label="Delegation duration"><option value="1">1 hour</option><option value="24" selected>24 hours</option><option value="168">7 days</option></select></div><div class="btn-row"><button id="delegatePassportBtn" class="btn" type="button">Publish &amp; delegate</button><button id="revokePassportBtn" class="btn btn-ghost" type="button">Revoke delegation</button></div><p class="log" id="passportLog" aria-live="polite" data-testid="status-bar">Idle — isolated passport ready (0x3Bc0…CC6f). Blast radius on AjoShield: 0 handles.</p></article>
+    <article class="panel" id="wrapper-panel"><h2><span>Canonical cUSDCMock</span> <span class="tag" data-testid="status-badge" data-badge>ERC-7984</span></h2><p>Verified against Zama's Chain 97 <code>ConfidentialTokenWrappersRegistry</code> (<code>isCanonicalCircle = true</code>). Mint public <code>USDCMock</code> (<code>0xf468…24dc</code>) and wrap 1:1 into confidential <code>cUSDCMock</code> (<code>0xbD87…9e78</code>).</p><div class="form-row"><input id="wrapAmountInput" class="txt-input" type="number" min="1" max="10000" value="450" aria-label="USDCMock wrap amount"><button id="shieldUsdcBtn" class="btn" type="button">Mint + wrap to cUSDCMock</button></div><p class="log" id="wrapperLog" aria-live="polite" data-testid="status-bar">Idle — canonical ERC-7984 wrapper ready (rate 1:1, 6 decimals).</p></article>
+  </section>
 
   <section class="panel" data-testid="xray-panel">
     <h2><span>BscScan X-Ray vs Member View</span> <span class="tag" data-testid="status-badge" data-badge>live v2 proof</span> <span class="tag" data-testid="status-badge" data-badge>cycle complete</span></h2>
@@ -120,6 +126,7 @@
         <tr><td>Sealed bids</td><td><strong>nobody</strong></td><td>no</td><td>no</td></tr>
         <tr><td>Who already won</td><td><strong>nobody</strong></td><td>no</td><td>no</td></tr>
         <tr><td>Pot-full proof</td><td>yes</td><td>yes</td><td>yes, by design</td></tr>
+        <tr><td>Credit Passport (<code>cleanStanding</code>)</td><td>yes</td><td>no</td><td>time-bounded v0.14 lender only</td></tr>
       </tbody>
     </table>
   </section>
@@ -140,8 +147,9 @@
     <h2>Proof, not promises</h2>
     <ul>
       <li>Code: <a href="https://github.com/alexowoade/ajoshield">github.com/alexowoade/ajoshield</a></li>
-      <li>92/92 tests: Hardhat 17/17, Foundry HCU 9/9, bot-runner 75/75, demo e2e 3/3, including ACL denial with raw storage handles and a zero-dust conservation invariant (exact base unit).</li>
+      <li>111/111 tests: Hardhat 17/17, Foundry HCU 9/9 + Foundry Adversarial 7/7 (handle-injection rejection, silent-zero decoy withdrawals, FHE.randEuint16 tie-breaking, v0.14 AjoCreditPassport delegation/revocation/isolation, WrappersRegistry gating), bot-runner 75/75, demo e2e 3/3.</li>
       <li>Settlement HCU measured under caps for 4, 6, and 8 members; live BSC testnet caps to confirm at the 22 Dec Zama workshop.</li>
+      <li>Deployment v2.1 (Sourcify exact_match on BSC Testnet chain 97): AjoShieldFactory 0x8A9D00936E2a55923A3E1C1d9b77f44382B4d4BC, isolated AjoCreditPassport 0x3Bc08e928fF8657b31161C1DC62B7da68677CC6f, canonical cUSDCMock circle 0xE0ec8Bf99007800800005A9E63393B2f4013E8F0 (isCanonicalCircle=true, settle tx 0xa2b5e699b8cc6ff131dcbbd5841a5dfb0f979a6afc1995e6f09601fc10bbec82, verifyPotFull tx 0xab720ebb995606aae03edc5b9c9838627cfcf9cd68965111c255bd4a279167fa, blind withdraw(361) tx 0xe9143e913d2e31be82cff108248cc7b1976a7d4b2b12cf3c8f9457e1a9a72d8e).</li>
       <li>Deployment v2: BSC Testnet chain 97 block 149081032, token 0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B, AjoShield 0x54866Afac9034Cf49a493f9a92C9818F34307De8, factory 0x467453E2B7193A0eb0537477F1C7899C83E58c88, all Sourcify exact_match. Live factory session 0xC4e94B22a6EB2Fa95E866D2DA6A1cfD0DE1B100A settled Round 0 17 Dec 2026, winner sealed. (v1 session 0xC31B974439e9f47BC14061Cf11Af827Fd6e44feb also settled 17 Dec.)</li>
       <li>User decryption proven live on v2 17 Dec 2026: own claimable 0, own bond 50; peer, mid-cycle dividend, and raw slot-13 bid handle ACL DENIED. On-chain verifyPotFull tx 0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b, outcome true.</li>
       <li>Full live cycle complete 17 Dec 2026, factory circle 1 (0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937): bot1 ghosted Round 1, early settle reverted, post-deadline auto-fill tx 0x472206c7fccf98da9b8c7960883c7abd1b9a436ca9004cd8dbd91ac156679913, verifyPotFull anchored true all 4 rounds, final settle tx 0xbbfe54fd2c60c7d25a3327197e5347082767b0ba37af6ccc156d27fcc80595cb, phase Complete. Judge cleanStanding=true (bond 50, dividend 13, claimable 376); bot3 cleanStanding=false after silent 40-unit bond auto-cover (bond 10). Grant tx 0x137375688396235ea32df78632b7d87bc7c0f2f541dcb9cb1adfc4e5a5744667: verifier decrypted one bit, bond stayed ACL DENIED.</li>

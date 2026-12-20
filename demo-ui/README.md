@@ -101,7 +101,7 @@ Terminal 1, bot API (shared bot keystore password only; it warms KMS
 keys before listening, so `/api/health` answers only after warmup):
 
 ```sh
-cd ~/ajoshield/bot-runner && AJO_TOKEN_ADDRESS=0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B AJO_FACTORY_ADDRESS=0x467453E2B7193A0eb0537477F1C7899C83E58c88 CORS_ORIGIN=http://127.0.0.1:4173 BOT_SHARED_PASSWORD=1 npm run server
+cd ~/ajoshield/bot-runner && AJO_TOKEN_ADDRESS=0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B AJO_FACTORY_ADDRESS=0x8A9D00936E2a55923A3E1C1d9b77f44382B4d4BC CORS_ORIGIN=http://127.0.0.1:4173 BOT_SHARED_PASSWORD=1 npm run server
 curl -sS http://127.0.0.1:8787/api/health
 ```
 

@@ -98,6 +98,9 @@ export const BSC97_CANONICAL = {
   registry: "0x84c5B9669b1BA109D31096c64AFEF1473Ac4Db43",
   cUSDCMock: "0xbD875FBC6048461f703691793049Da082CeF9e78",
   USDCMock: "0xf468c93b4f9c5fc72698d0674b7c5c61ced124dc",
+  factoryV21: "0x8A9D00936E2a55923A3E1C1d9b77f44382B4d4BC",
+  passportV21: "0x3Bc08e928fF8657b31161C1DC62B7da68677CC6f",
+  acl: "0xcA2E8f1F656CD25C01F05d0b243Ab1ecd4a8ffb6",
 } as const;
 /**
  * Optional token mode. "ajoTestToken" (default) is the proven faucet
@@ -142,12 +145,32 @@ const AJO_ABI = [
   "function potFullOutcome(uint256 round) external view returns (bool)",
   "function cleanStandingOf(address m) external view returns (bytes32)",
   "function grantStandingProof(address verifier) external",
+  "function publishStandingToPassport(address passport) external",
   "function expireBonding() external",
   "function bondDeadline() external view returns (uint256)",
   "function roundDeadline() external view returns (uint256)",
   "function roundDuration() external view returns (uint64)",
   "function bondDuration() external view returns (uint64)",
 ] as const;
+const FACTORY_READ_ABI = [
+  "function isCircle(address ajo) external view returns (bool)",
+  "function isCanonicalCircle(address ajo) external view returns (bool)",
+  "function isCanonicalToken(address token_) external view returns (bool)",
+];
+const PASSPORT_ABI = [
+  "function hasRecorded(address circle, address member) external view returns (bool)",
+  "function standingOf(address circle, address member) external view returns (bytes32)",
+  "function delegationExpiry(address member, address verifier) external view returns (uint64)",
+];
+const ACL_ABI = [
+  "function delegateForUserDecryption(address delegate, address contractAddress, uint64 expirationDate) external",
+  "function revokeDelegationForUserDecryption(address delegate, address contractAddress) external",
+];
+const CANONICAL_WRAP_ABI = [
+  "function mint(address to, uint256 amount) external",
+  "function approve(address spender, uint256 amount) external returns (bool)",
+  "function wrap(address to, uint256 amount) external",
+];
 const TOKEN_ABI = [
   "function faucetMint(address to, uint64 amount) external",
   "function confidentialTransferAndCall(address to, bytes32 encryptedAmount, bytes calldata inputProof, bytes calldata data) external returns (bytes32)",
@@ -611,6 +634,66 @@ export class LiveBscAjoClient {
       const acl = !/timeout|network|fetch/i.test(msg) && /notentitled|acl|permission|unauthor|forbidden|not allowed/i.test(msg);
       return { handle, error: acl ? `ACL DENIED (live KMS): ${msg}` : `Inconclusive (not ACL): ${msg}` };
     }
+  }
+  async runXrayAttack(kind: "peer-bid" | "own-bid" | "peer-claimable" | "verify-pot") {
+    if (kind === "peer-bid") return { kind, ...(await this.tryPeerDecrypt(0)) };
+    const { sdk, provider, address } = await this.ensure();
+    const ajo = new Contract(this.ajoAddress, AJO_ABI, provider);
+    if (kind === "own-bid" || kind === "peer-claimable") {
+      const handle = kind === "own-bid"
+        ? await provider.getStorage(this.ajoAddress, keccak256(AbiCoder.defaultAbiCoder().encode(["address", "uint256"], [address, 13n])))
+        : ((await ajo.claimableOf(this.botAddresses[0])) as string);
+      try {
+        await sdk.decryption.decryptValues([{ encryptedValue: handle as never, contractAddress: this.ajoAddress as never }]);
+        return { kind, handle, error: `UNEXPECTED: ${kind} decrypted` };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const acl = !/timeout|network|fetch/i.test(msg) && /notentitled|acl|permission|unauthor|forbidden|not allowed/i.test(msg);
+        const label = kind === "own-bid" ? "coercion-resistant zero-ACL bid" : "sealed peer payout";
+        return { kind, handle, error: acl ? `ACL DENIED (${label}): ${msg}` : `Inconclusive: ${msg}` };
+      }
+    }
+    const [verified, outcome, handle] = await Promise.all([
+      ajo.potFullVerified(0) as Promise<boolean>,
+      ajo.potFullOutcome(0) as Promise<boolean>,
+      ajo.potFullProof(0) as Promise<string>,
+    ]);
+    let isCanonical = false;
+    try { isCanonical = Boolean(await new Contract(BSC97_CANONICAL.factoryV21, FACTORY_READ_ABI, provider).isCanonicalCircle(this.ajoAddress)); } catch {}
+    return { kind, handle, verified, outcome, isCanonical, error: `ON-CHAIN VERIFIED: potFullVerified[0]=${verified}, outcome=${outcome}, isCanonicalCircle=${isCanonical}` };
+  }
+  async publishAndDelegatePassport(verifier: string, ttlHours = 24) {
+    if (!/^0x[a-fA-F0-9]{40}$/.test(verifier) || /^0x0{40}$/.test(verifier)) throw new Error("verifier must be a non-zero address");
+    const { provider, address } = await this.ensure();
+    const passportAddr = BSC97_CANONICAL.passportV21;
+    const recorded = Boolean(await new Contract(passportAddr, PASSPORT_ABI, provider).hasRecorded(this.ajoAddress, address));
+    let publishTx = "";
+    if (!recorded) {
+      const phase = Number(await new Contract(this.ajoAddress, AJO_ABI, provider).phase());
+      if (phase !== 3) throw new Error(`Cycle must reach Phase.Complete (3) before publishing cleanStanding (currently ${phase})`);
+      const ptx = await this.sendTx(this.ajoAddress, new Interface(AJO_ABI).encodeFunctionData("publishStandingToPassport", [passportAddr]), 450_000n);
+      await ptx.wait(); publishTx = ptx.hash;
+    }
+    const expiry = BigInt(Math.floor(Date.now() / 1000) + Math.max(1, ttlHours) * 3600);
+    const dtx = await this.sendTx(BSC97_CANONICAL.acl, new Interface(ACL_ABI).encodeFunctionData("delegateForUserDecryption", [verifier, passportAddr, expiry]), 300_000n);
+    await dtx.wait();
+    return { passport: passportAddr, verifier, expiry: Number(expiry), publishTx, delegateTx: dtx.hash };
+  }
+  async revokePassportDelegation(verifier: string) {
+    if (!/^0x[a-fA-F0-9]{40}$/.test(verifier) || /^0x0{40}$/.test(verifier)) throw new Error("verifier must be a non-zero address");
+    await this.ensure();
+    const rtx = await this.sendTx(BSC97_CANONICAL.acl, new Interface(ACL_ABI).encodeFunctionData("revokeDelegationForUserDecryption", [verifier, BSC97_CANONICAL.passportV21]), 250_000n);
+    await rtx.wait();
+    return { revoked: true, verifier, txHash: rtx.hash };
+  }
+  async shieldCanonicalUsdc(amount: number) {
+    const qty = BigInt(Math.max(1, Math.floor(amount)));
+    const { address } = await this.ensure();
+    const iface = new Interface(CANONICAL_WRAP_ABI);
+    const mintTx = await this.sendTx(BSC97_CANONICAL.USDCMock, iface.encodeFunctionData("mint", [address, qty]), 200_000n); await mintTx.wait();
+    const appTx = await this.sendTx(BSC97_CANONICAL.USDCMock, iface.encodeFunctionData("approve", [BSC97_CANONICAL.cUSDCMock, qty]), 150_000n); await appTx.wait();
+    const wrapTx = await this.sendTx(BSC97_CANONICAL.cUSDCMock, iface.encodeFunctionData("wrap", [address, qty]), 650_000n); await wrapTx.wait();
+    return { amount: Number(qty), mintTx: mintTx.hash, approveTx: appTx.hash, wrapTx: wrapTx.hash };
   }
 }
 export async function createLiveClient(apiBase: string, opts?: { tokenMode?: TokenMode }) {

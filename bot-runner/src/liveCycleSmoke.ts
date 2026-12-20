@@ -101,7 +101,7 @@ import {
 } from "./runner.js";
 
 export const DEFAULT_TOKEN = "0x2D06A67a9d83E7dAC1ed44DcB23C7599b03E3e4B";
-export const DEFAULT_FACTORY = "0x467453E2B7193A0eb0537477F1C7899C83E58c88";
+export const DEFAULT_FACTORY = "0x8A9D00936E2a55923A3E1C1d9b77f44382B4d4BC";
 /** Sepolia lookalike: zero code on chain 97, never a valid token here. */
 export const SEPOLIA_CUSDC_MOCK = "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639";
 /**
