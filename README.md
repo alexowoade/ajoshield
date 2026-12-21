@@ -2,7 +2,7 @@
 
 **A savings circle with encrypted bids for early cash, so urgent need stays secret.**
 
-> **Live Demo:** https://ajoshield.pages.dev · **Tests:** 111/111 passing · **BSC Testnet (Chain 97) v2.1 (Sourcify `exact_match`):** Factory `0x8A9D00936E2a55923A3E1C1d9b77f44382B4d4BC` · Isolated Credit Passport `0x3Bc08e928fF8657b31161C1DC62B7da68677CC6f` · Canonical `cUSDCMock` Circle `0xE0ec8Bf99007800800005A9E63393B2f4013E8F0`
+> **Live Demo:** https://ajoshield.pages.dev · **Tests:** 121/121 passing · **BSC Testnet (Chain 97) v2.1 (Sourcify `exact_match`):** Factory `0x8A9D00936E2a55923A3E1C1d9b77f44382B4d4BC` · Isolated Credit Passport `0x3Bc08e928fF8657b31161C1DC62B7da68677CC6f` · Canonical `cUSDCMock` Circle `0xE0ec8Bf99007800800005A9E63393B2f4013E8F0`
 
 Four people save $100 each round into a $400 pot. One takes it each round, until all have had a turn. It's called Ajo in Nigeria, Chit Fund in India, Hui in China, Tanda in Latin America, and ROSCAs globally.
 
