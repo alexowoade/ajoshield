@@ -31,6 +31,19 @@
  * --check validates ABIs
  * and config without unlocking anything.
  */
+import {
+  Contract as EthersContract,
+  type ContractRunner as EthersContractRunner,
+  type Signer as EthersSigner,
+} from "ethers";
+import {
+  AJO_SHIELD_RELAYER_ABI,
+  AJO_SHIELD_V3_ACTIONS_ABI,
+  V3_CHAIN97_ADDRESSES,
+  V3_GAS_LIMITS,
+  buildSignedRelayedBatch,
+  type SignedRelayedBid,
+} from "./v3Relayer.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -104,6 +117,10 @@ export const GAS_LIMITS = {
   grantStandingProof: 600_000n, // one FHE.allow ACL write
   autoFill: 1_500_000n, // per-member auto-submit FHE ops, if split out of settle
   createCircleViaFactory: 8_000_000n, // child deploy (up to ~5.07M unoptimized) + createCircle in one tx
+  // v3 hardening calls (Chain 97 verified; unused gas refunded)
+  submitRelayedBidsBatch: V3_GAS_LIMITS.submitRelayedBidsBatch,
+  distributeRoundBatch: V3_GAS_LIMITS.distributeRoundBatch,
+  sweepReserve: V3_GAS_LIMITS.sweepReserve,
 } as const;
 
 /**
@@ -207,6 +224,20 @@ export interface AjoShieldContract {
   bondDeadline?(): Promise<bigint>;
   roundDeadline?(): Promise<bigint>;
   cleanStandingOf?(member: string): Promise<string>;
+  // ---- v3 hardening (absent on v1/v2 artifacts; callers feature-check) ----
+  currentRound?(): Promise<bigint>;
+  authorizedRelayer?(): Promise<string>;
+  distributeRoundBatch?(overrides: TxOverrides): Promise<QueuedTx>;
+  sweepReserve?(overrides: TxOverrides): Promise<QueuedTx>;
+}
+
+export interface AjoShieldRelayerContract {
+  relayNonce(ajo: string, member: string): Promise<bigint>;
+  submitRelayedBidsBatch(
+    ajo: string,
+    bids: readonly SignedRelayedBid[],
+    overrides: TxOverrides,
+  ): Promise<QueuedTx>;
 }
 
 export interface AbiInput {
@@ -234,6 +265,9 @@ export interface AjoCapabilities {
   hasAutoFill: boolean;
   hasCleanStanding: boolean;
   hasDeadlines: boolean;
+  hasSubmitRelayed: boolean;
+  hasDistributeRoundBatch: boolean;
+  hasSweepReserve: boolean;
 }
 
 export function ajoCapabilities(abi: InterfaceAbi): AjoCapabilities {
@@ -246,6 +280,9 @@ export function ajoCapabilities(abi: InterfaceAbi): AjoCapabilities {
     hasAutoFill: has("autoFill"),
     hasCleanStanding: has("cleanStandingOf") && has("grantStandingProof"),
     hasDeadlines: has("bondDeadline") && has("roundDeadline"),
+    hasSubmitRelayed: has("submitRelayed"),
+    hasDistributeRoundBatch: has("distributeRoundBatch"),
+    hasSweepReserve: has("sweepReserve"),
   };
 }
 
@@ -321,6 +358,8 @@ export interface AjoTokenContract {
 export interface ContractConnector {
   connectAjo(address: string, signer: QueueSigner): AjoShieldContract;
   connectToken(address: string, signer: QueueSigner): AjoTokenContract;
+  /** Optional v3 AjoShieldRelayer binding for batched EIP-712 bid relay. */
+  connectRelayer?(address: string, signer: QueueSigner): AjoShieldRelayerContract;
   deployAjo(signer: QueueSigner, overrides: TxOverrides): Promise<{ address: string; tx: QueuedTx }>;
   /**
    * Optional AjoShieldFactory.createCircle(...same args): deploys the
@@ -604,6 +643,16 @@ export interface AjoBotRunnerOptions {
    */
   factoryAddress?: string;
   factoryAbi?: InterfaceAbi;
+  /** Optional default v3 AjoShieldRelayer address (Chain 97 default if omitted at call time). */
+  relayerAddress?: string;
+  /** Chain ID for v3 EIP-712 RelayedBid domain binding. Default 97n (BSC Testnet). */
+  chainId?: bigint;
+  /** Optional reader for v3 relayed batch state (current round + per-member relayer nonces). */
+  relayerStateReader?: (
+    ajoAddress: string,
+    relayerAddress: string,
+    members: readonly string[],
+  ) => Promise<{ round: bigint; nonces: readonly bigint[] }>;
 }
 
 export class AjoBotRunner {
@@ -621,6 +670,9 @@ export class AjoBotRunner {
   private readonly missingMembersReader?: AjoBotRunnerOptions["missingMembersReader"];
   private readonly factoryAddress?: string;
   private readonly factoryAbi?: InterfaceAbi;
+  private readonly relayerAddress?: string;
+  private readonly chainId: bigint;
+  private readonly relayerStateReader?: AjoBotRunnerOptions["relayerStateReader"];
   private sessionStarts: number[] = [];
 
   private ov(nonce: number, gasLimit: bigint): TxOverrides {
@@ -652,6 +704,11 @@ export class AjoBotRunner {
     );
     this.deadlineReader = options.deadlineReader;
     this.missingMembersReader = options.missingMembersReader;
+    this.relayerAddress = options.relayerAddress
+      ? assertAddress(options.relayerAddress, "relayerAddress")
+      : undefined;
+    this.chainId = options.chainId ?? 97n;
+    this.relayerStateReader = options.relayerStateReader;
     this.factoryAddress = options.factoryAddress
       ? assertAddress(options.factoryAddress, "factoryAddress")
       : undefined;
@@ -1075,6 +1132,164 @@ export class AjoBotRunner {
       );
     }
     this.sessionStarts.push(this.now());
+  }
+
+  /**
+   * v3 hardened path: encrypt all 3 bot bids bound to (relayer, bot1),
+   * collect off-chain EIP-712 RelayedBid signatures from each bot, and
+   * submit them atomically in one AjoShieldRelayer.submitRelayedBidsBatch tx
+   * paid by bot1 (zero gas and zero nonce increment on bot2/bot3).
+   */
+  async botSubmitRoundRelayed(
+    ajoAddress: string,
+    bids: readonly [bigint, bigint, bigint],
+    options?: {
+      relayerAddress?: string;
+      chainId?: bigint;
+      round?: bigint;
+      nonces?: readonly [bigint, bigint, bigint];
+      deadlineSec?: bigint;
+      deadlineTtlSec?: bigint;
+    },
+  ): Promise<{
+    txHash: string;
+    round: bigint;
+    relayerAddress: string;
+    count: number;
+    bids: SignedRelayedBid[];
+  }> {
+    const ajo = assertAddress(ajoAddress, "ajoAddress");
+    const relayer = assertAddress(
+      options?.relayerAddress ?? this.relayerAddress ?? V3_CHAIN97_ADDRESSES.relayer,
+      "relayerAddress",
+    );
+    const chainId = options?.chainId ?? this.chainId;
+    for (let i = 0; i < 3; i++) assertUint64(bids[i], `bids[${i}]`);
+
+    let round = options?.round;
+    let nonces: readonly bigint[] | undefined = options?.nonces;
+    if (round === undefined || nonces === undefined) {
+      const members = this.bots.map((b) => b.address);
+      if (this.relayerStateReader) {
+        const state = await this.relayerStateReader(ajo, relayer, members);
+        round = round ?? state.round;
+        nonces = nonces ?? state.nonces;
+      } else if (this.bots[0].provider) {
+        const runner = this.bots[0].provider as unknown as EthersContractRunner;
+        if (round === undefined) {
+          const ajoRead = new EthersContract(ajo, AJO_SHIELD_V3_ACTIONS_ABI, runner);
+          round = BigInt(await ajoRead.currentRound());
+        }
+        if (nonces === undefined) {
+          const relRead = new EthersContract(relayer, AJO_SHIELD_RELAYER_ABI, runner);
+          nonces = await Promise.all(
+            members.map(async (m) => BigInt(await relRead.relayNonce(ajo, m))),
+          );
+        }
+      } else {
+        throw new Error(
+          "botSubmitRoundRelayed requires options.round & options.nonces, relayerStateReader, or a live provider",
+        );
+      }
+    }
+    if (nonces.length !== 3) {
+      throw new Error(`botSubmitRoundRelayed expected 3 relayer nonces, got ${nonces.length}`);
+    }
+
+    const nowSec = BigInt(Math.floor(this.now() / 1000));
+    const deadline = options?.deadlineSec ?? nowSec + (options?.deadlineTtlSec ?? 600n);
+    const signedBids = await buildSignedRelayedBatch({
+      chainId,
+      relayerAddress: relayer,
+      ajoAddress: ajo,
+      round,
+      batchSubmitterAddress: this.bots[0].address,
+      fhe: this.fhe,
+      nowSec,
+      requests: this.bots.map((bot, i) => ({
+        memberSigner: {
+          getAddress: async () => bot.address,
+          signTypedData: (domain, types, value) => bot.signTypedData(domain, types, value),
+        },
+        bid: bids[i],
+        nonce: nonces[i],
+        deadline,
+      })),
+    });
+
+    let txHash = "";
+    await this.bots[0].enqueue("submitRelayedBidsBatch", async (signer, nonce) => {
+      const relayerContract: AjoShieldRelayerContract = this.connector.connectRelayer
+        ? this.connector.connectRelayer(relayer, signer)
+        : (new EthersContract(
+            relayer,
+            AJO_SHIELD_RELAYER_ABI,
+            signer as unknown as EthersSigner,
+          ) as unknown as AjoShieldRelayerContract);
+      const tx = await relayerContract.submitRelayedBidsBatch(
+        ajo,
+        signedBids,
+        this.ov(nonce, GAS_LIMITS.submitRelayedBidsBatch),
+      );
+      txHash = tx.hash;
+      return tx;
+    });
+
+    return {
+      txHash,
+      round,
+      relayerAddress: relayer,
+      count: signedBids.length,
+      bids: signedBids,
+    };
+  }
+
+  /**
+   * v3 hardened path: push uniform silent-zero ERC-7984 payouts to every
+   * circle member in a single permissionless tx after settleRound().
+   */
+  async distributeRoundBatch(ajoAddress: string): Promise<{ txHash: string }> {
+    const ajo = assertAddress(ajoAddress, "ajoAddress");
+    let txHash = "";
+    await this.bots[0].enqueue("distributeRoundBatch", async (signer, nonce) => {
+      const contract = this.connector.connectAjo(ajo, signer);
+      const ov = this.ov(nonce, GAS_LIMITS.distributeRoundBatch);
+      const tx =
+        typeof contract.distributeRoundBatch === "function"
+          ? await contract.distributeRoundBatch(ov)
+          : ((await new EthersContract(
+              ajo,
+              AJO_SHIELD_V3_ACTIONS_ABI,
+              signer as unknown as EthersSigner,
+            ).distributeRoundBatch(ov)) as unknown as QueuedTx);
+      txHash = tx.hash;
+      return tx;
+    });
+    return { txHash };
+  }
+
+  /**
+   * v3 hardened path: sweep _reservePool to reserveRecipient once the circle
+   * reaches Phase.Complete so zero dust stays locked.
+   */
+  async sweepReserve(ajoAddress: string): Promise<{ txHash: string }> {
+    const ajo = assertAddress(ajoAddress, "ajoAddress");
+    let txHash = "";
+    await this.bots[0].enqueue("sweepReserve", async (signer, nonce) => {
+      const contract = this.connector.connectAjo(ajo, signer);
+      const ov = this.ov(nonce, GAS_LIMITS.sweepReserve);
+      const tx =
+        typeof contract.sweepReserve === "function"
+          ? await contract.sweepReserve(ov)
+          : ((await new EthersContract(
+              ajo,
+              AJO_SHIELD_V3_ACTIONS_ABI,
+              signer as unknown as EthersSigner,
+            ).sweepReserve(ov)) as unknown as QueuedTx);
+      txHash = tx.hash;
+      return tx;
+    });
+    return { txHash };
   }
 }
 

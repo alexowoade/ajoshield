@@ -11,6 +11,7 @@
  * A rate-cap hook bounds how much work one bot will accept, so a flood
  * of judge sessions cannot drain the bots' tBNB.
  */
+import type { TypedDataDomain, TypedDataField } from "ethers";
 import type { LoadedBot } from "./keystore.js";
 
 /** Minimal transaction shape the queue needs (ethers TransactionResponse fits). */
@@ -30,6 +31,11 @@ export interface QueueSigner {
   provider: {
     getTransactionCount(address: string, blockTag: "pending"): Promise<number>;
   } | null;
+  signTypedData?(
+    domain: TypedDataDomain,
+    types: Record<string, TypedDataField[]>,
+    value: Record<string, unknown>,
+  ): Promise<string>;
 }
 
 export type QueuedTxFn<S extends QueueSigner = QueueSigner> = (
@@ -147,5 +153,22 @@ export class BotTxQueue<S extends QueueSigner = QueueSigner> {
       const message = err instanceof Error ? err.message : String(err);
       throw new Error(`[${this.name}] ${label} failed at nonce ${nonce}: ${message}`);
     }
+  }
+
+  /** Read-only access to the underlying signer provider (never exposes the signing key). */
+  get provider(): QueueSigner["provider"] {
+    return this.signer.provider;
+  }
+
+  /** Sign EIP-712 typed data off-chain without advancing the tx nonce queue. */
+  async signTypedData(
+    domain: TypedDataDomain,
+    types: Record<string, TypedDataField[]>,
+    value: Record<string, unknown>,
+  ): Promise<string> {
+    if (typeof this.signer.signTypedData !== "function") {
+      throw new Error(`${this.name}: signer does not support signTypedData`);
+    }
+    return this.signer.signTypedData(domain, types, value);
   }
 }
