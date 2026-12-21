@@ -5,6 +5,7 @@ import {FHE, ebool, euint8, euint16, euint64, externalEuint64} from "@fhevm/soli
 
 interface IAjoCreditPassport {
     function recordStanding(address member, ebool standing) external;
+    function hasRecorded(address circle, address member) external view returns (bool);
 }
 import {ZamaBscConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
 import {IConfidentialToken} from "./IConfidentialToken.sol";
@@ -107,6 +108,19 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
     mapping(address => ebool) private _cleanStanding; // computed at final settle
     mapping(uint256 => bool) public potFullVerified; // checkSignatures passed on-chain
     mapping(uint256 => bool) public potFullOutcome; // verified cleartext; valid iff potFullVerified
+    // ---- v3 hardening state, APPEND-ONLY below this line. ----
+    address public circleCreator;
+    uint16 public maxDiscountBps;
+    uint8 public reserveShift;
+    uint8 public holdbackShift;
+    uint8 public earlyRoundGateCount;
+    address public passportGate;
+    address public passportGateCircle;
+    address public authorizedRelayer;
+    address public reserveRecipient;
+    euint64 private _reservePool;
+    mapping(address => euint64) private _holdback;
+    mapping(address => address) public stealthRecipient;
 
     event CircleCreated(uint256 memberCount, uint64 contributionTarget, uint64 bondTarget);
     event BondPosted(address indexed member);
@@ -138,6 +152,12 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
     error RoundNotSettled();
     error TooManyAutoFills(uint256 missing);
     error UnauthorizedHandle();
+    error BadHardeningConfig();
+    error NotRelayer();
+    event HardeningConfigured(uint16 maxDiscountBps, uint8 reserveShift, uint8 holdbackShift, uint8 earlyRoundGateCount);
+    event StealthRecipientSet(address indexed member, address indexed recipient);
+    event BatchDistributed(uint256 indexed round);
+    event ReserveSwept(address indexed recipient);
 
     modifier onlyMember() {
         if (memberIndexPlusOne[msg.sender] == 0) revert NotMember();
@@ -182,6 +202,7 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
         roundDuration = roundDuration_;
         bondDuration = bondDuration_;
         bondDeadline = block.timestamp + bondDuration_;
+        circleCreator = msg.sender;
         phase = Phase.Bonding;
         emit CircleCreated(members_.length, contributionTarget_, bondTarget_);
     }
@@ -258,12 +279,12 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
         _bond[member] = FHE.sub(_bond[member], cover);
         FHE.allowThis(_bond[member]);
         FHE.allow(_bond[member], member);
-        _roundContribution[member] = FHE.add(cappedPaid, cover);
+        _roundContribution[member] = _slashHoldback(member, shortfall, cover, FHE.add(cappedPaid, cover));
         FHE.allowThis(_roundContribution[member]);
 
         // Eligibility: already-won members cannot win again. Encrypted, so
         // nobody learns who has won from the bid path.
-        _roundBid[member] = FHE.select(_hasWon[member], FHE.asEuint64(0), bid);
+        _roundBid[member] = FHE.select(_hasWon[member], FHE.asEuint64(0), _clampGateBid(member, bid));
         FHE.allowThis(_roundBid[member]);
         // NOTE: no member ACL on bids or contributions. Losing bids stay
         // sealed forever, including from their own submitter's later view
@@ -418,11 +439,8 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
         // A discount can never exceed the pot.
         winningBid = FHE.min(winningBid, pot);
 
-        euint64 dividendShare = FHE.div(winningBid, uint64(n - 1)); // plaintext divisor
-        euint64 remainder = FHE.sub(winningBid, FHE.mul(dividendShare, FHE.asEuint64(uint64(n - 1))));
-        euint64 payout = FHE.add(FHE.sub(pot, winningBid), remainder);
-
         bool finalRound = currentRound == n - 1;
+        (euint64 dividendShare, euint64 payout, euint64 hbAmt) = _computeSplits(pot, winningBid, n, finalRound);
 
         // Oblivious crediting: every member's handles update; only the
         // winner's claimable jumps, only non-winners accrue dividend.
@@ -431,6 +449,7 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
             ebool isWinner = FHE.eq(winnerIdx, FHE.asEuint8(uint8(i)));
 
             euint64 claimDelta = FHE.select(isWinner, payout, FHE.asEuint64(0));
+            if (holdbackShift > 0 && !finalRound) _creditHoldback(m, isWinner, hbAmt);
             _claimable[m] = FHE.isInitialized(_claimable[m])
                 ? FHE.add(_claimable[m], claimDelta)
                 : claimDelta;
@@ -552,7 +571,7 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
 
         if (address(token) != address(0)) {
             FHE.allowTransient(moved, address(token));
-            moved = token.confidentialTransfer(msg.sender, moved); // actual amount
+            moved = token.confidentialTransfer(_payoutTarget(msg.sender), moved); // actual amount
         }
         _debit(msg.sender, moved);
         emit Withdrawn(msg.sender);
@@ -576,7 +595,7 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
         euint64 surplus = FHE.isInitialized(_deposit[msg.sender])
             ? _deposit[msg.sender]
             : FHE.asEuint64(0);
-        _claimable[msg.sender] = FHE.add(FHE.add(claim, bond), surplus);
+        _claimable[msg.sender] = FHE.add(FHE.add(claim, bond), _sweepHoldback(msg.sender, surplus));
         FHE.allowThis(_claimable[msg.sender]);
         FHE.allow(_claimable[msg.sender], msg.sender);
         _bond[msg.sender] = FHE.asEuint64(0);
@@ -643,4 +662,120 @@ contract AjoShield is ZamaBscConfig, IERC7984Receiver {
     function memberCount() external view returns (uint256) {
         return members.length;
     }
+
+    function _slashHoldback(address m, euint64 sf, euint64 cov, euint64 tot) internal returns (euint64) {
+        if (holdbackShift > 0 && FHE.isInitialized(_holdback[m])) {
+            euint64 hb = FHE.min(FHE.sub(sf, cov), _holdback[m]);
+            _holdback[m] = FHE.sub(_holdback[m], hb);
+            FHE.allowThis(_holdback[m]);
+            FHE.allow(_holdback[m], m);
+            return FHE.add(tot, hb);
+        }
+        return tot;
+    }
+
+    function _clampGateBid(address m, euint64 bid) internal returns (euint64) {
+        if (maxDiscountBps > 0) {
+            uint64 cap = uint64((uint256(contributionTarget) * members.length * maxDiscountBps) / 10_000);
+            bid = FHE.min(bid, FHE.asEuint64(cap));
+        }
+        if (passportGate != address(0) && currentRound < earlyRoundGateCount
+            && !IAjoCreditPassport(passportGate).hasRecorded(passportGateCircle, m)) return FHE.asEuint64(0);
+        return bid;
+    }
+
+    function _computeSplits(euint64 pot, euint64 wb, uint256 n, bool fin)
+        internal returns (euint64 divS, euint64 netP, euint64 hbA)
+    {
+        euint64 dist = wb;
+        if (reserveShift > 0) {
+            euint64 rs = FHE.shr(wb, reserveShift);
+            dist = FHE.sub(wb, rs);
+            _reservePool = FHE.isInitialized(_reservePool) ? FHE.add(_reservePool, rs) : rs;
+            FHE.allowThis(_reservePool);
+        }
+        euint64 basePayout = FHE.sub(pot, wb);
+        divS = FHE.div(dist, uint64(n - 1));
+        netP = FHE.add(basePayout, FHE.sub(dist, FHE.mul(divS, uint64(n - 1))));
+        if (holdbackShift > 0 && !fin) {
+            hbA = FHE.shr(basePayout, holdbackShift);
+            netP = FHE.sub(netP, hbA);
+        }
+    }
+
+    function _creditHoldback(address m, ebool win, euint64 hbA) internal {
+        euint64 d = FHE.select(win, hbA, FHE.asEuint64(0));
+        _holdback[m] = FHE.isInitialized(_holdback[m]) ? FHE.add(_holdback[m], d) : d;
+        FHE.allowThis(_holdback[m]);
+        FHE.allow(_holdback[m], m);
+    }
+
+    function _payoutTarget(address m) internal view returns (address) {
+        return stealthRecipient[m] != address(0) ? stealthRecipient[m] : m;
+    }
+
+    function _sweepHoldback(address m, euint64 sur) internal returns (euint64) {
+        if (!FHE.isInitialized(_holdback[m])) return sur;
+        euint64 out = FHE.add(sur, _holdback[m]);
+        _holdback[m] = FHE.asEuint64(0);
+        FHE.allowThis(_holdback[m]);
+        FHE.allow(_holdback[m], m);
+        return out;
+    }
+
+    function configureHardening(
+        uint16 maxDisc, uint8 res, uint8 hb, uint8 gateCnt, address pGate, address pCircle, address relayer, address resRecipient
+    ) external {
+        if (phase != Phase.Bonding || bondsPosted != 0) revert WrongPhase();
+        if (msg.sender != circleCreator && memberIndexPlusOne[msg.sender] == 0) revert NotMember();
+        if (maxDisc > 5_000 || res > 6 || hb > 6 || (res > 0 && resRecipient == address(0))) revert BadHardeningConfig();
+        maxDiscountBps = maxDisc; reserveShift = res; holdbackShift = hb; earlyRoundGateCount = gateCnt;
+        passportGate = pGate; passportGateCircle = pCircle; authorizedRelayer = relayer; reserveRecipient = resRecipient;
+        emit HardeningConfigured(maxDisc, res, hb, gateCnt);
+    }
+
+    function setStealthRecipient(address r) external onlyMember {
+        stealthRecipient[msg.sender] = r;
+        emit StealthRecipientSet(msg.sender, r);
+    }
+
+    function submitRelayed(address member, euint64 bid) external {
+        if (msg.sender != authorizedRelayer || authorizedRelayer == address(0)) revert NotRelayer();
+        if (phase != Phase.Active) revert WrongPhase();
+        if (memberIndexPlusOne[member] == 0) revert NotMember();
+        if (submittedThisRound[member]) revert AlreadySubmitted();
+        if (!FHE.isSenderAllowed(bid)) revert UnauthorizedHandle();
+        _recordSubmission(member, _paidFromDeposit(member), bid);
+    }
+
+    function distributeRoundBatch() external {
+        if (phase != Phase.Active && phase != Phase.Complete) revert WrongPhase();
+        for (uint256 i = 0; i < members.length; i++) {
+            address m = members[i];
+            euint64 avail = _available(m);
+            euint64 moved = avail;
+            if (address(token) != address(0)) {
+                FHE.allowTransient(avail, address(token));
+                moved = token.confidentialTransfer(_payoutTarget(m), avail);
+            }
+            _debit(m, moved);
+        }
+        emit BatchDistributed(currentRound);
+    }
+
+    function sweepReserve() external returns (euint64 swept) {
+        if (phase != Phase.Complete) revert WrongPhase();
+        if (reserveRecipient == address(0) || !FHE.isInitialized(_reservePool)) return FHE.asEuint64(0);
+        swept = _reservePool;
+        _reservePool = FHE.asEuint64(0);
+        FHE.allowThis(_reservePool);
+        if (address(token) != address(0)) {
+            FHE.allowTransient(swept, address(token));
+            swept = token.confidentialTransfer(reserveRecipient, swept);
+        } else { FHE.allow(swept, reserveRecipient); }
+        emit ReserveSwept(reserveRecipient);
+    }
+
+    function holdbackOf(address m) external view returns (euint64) { return _holdback[m]; }
+    function reservePool() external view returns (euint64) { return _reservePool; }
 }

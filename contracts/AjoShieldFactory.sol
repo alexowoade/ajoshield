@@ -97,6 +97,36 @@ contract AjoShieldFactory {
         emit CircleTokenVerified(id, ajo, token_, canonical);
     }
 
+    struct HardeningParams {
+        uint16 maxDiscountBps;
+        uint8 reserveShift;
+        uint8 holdbackShift;
+        uint8 earlyRoundGateCount;
+        address passportGate;
+        address passportGateCircle;
+        address authorizedRelayer;
+        address reserveRecipient;
+    }
+
+    function createHardenedCircle(
+        address[] calldata members_,
+        uint64 contributionTarget_,
+        uint64 bondTarget_,
+        address token_,
+        uint64 roundDuration_,
+        uint64 bondDuration_,
+        bool requireCanonical_,
+        HardeningParams calldata hp
+    ) external returns (uint256 id, address ajo) {
+        bool canonical = isCanonicalToken(token_);
+        if (requireCanonical_ && !canonical) revert TokenNotCanonical(token_);
+        (id, ajo) = _deployCircle(members_, contributionTarget_, bondTarget_, token_, roundDuration_, bondDuration_, canonical);
+        AjoShield(ajo).configureHardening(
+            hp.maxDiscountBps, hp.reserveShift, hp.holdbackShift, hp.earlyRoundGateCount,
+            hp.passportGate, hp.passportGateCircle, hp.authorizedRelayer, hp.reserveRecipient
+        );
+    }
+
     function circleCount() external view returns (uint256) {
         return circles.length;
     }
