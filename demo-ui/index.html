@@ -136,6 +136,7 @@
 
   <section class="panel">
     <h2>Who can decrypt what</h2>
+    <p class="memorable">Public circle rules, private personal vulnerability, zero peer ACL.</p>
     <table class="acl">
       <thead><tr><th>Handle</th><th>You</th><th>Peers</th><th>Public</th></tr></thead>
       <tbody>
@@ -154,6 +155,7 @@
   <section class="panel">
     <h2>Honest limits</h2>
     <ul class="limits">
+      <li><strong>On-chain metadata and public circle rules:</strong> member addresses, circle creation and bonding timestamps, and the fixed <code>contributionTarget</code>/<code>bondTarget</code> are public by design. On v3 hardened circles, <code>AjoShieldRelayer</code> batching and uniform <code>distributeRoundBatch</code> payouts remove individual bid transactions and winner-only withdrawal timing; roster and round timing remain visible. Live interactive demo currently runs v2.1.</li>
       <li>The winner knows they won. Social inference inside a small circle remains fundamentally out of scope.</li>
       <li>Test token is open-faucet by design for judges. It is not a real asset.</li>
     </ul>
