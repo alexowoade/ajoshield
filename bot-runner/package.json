@@ -20,7 +20,8 @@
     "live-cycle": "tsx src/liveCycleSmoke.ts",
     "live-cycle-resume": "AJO_RESUME_AJO=0x2dd18E625df5FeD7bC16500aDaD382DaB57E2937 AJO_RESUME_CIRCLE_ID=1 tsx src/liveCycleSmoke.ts",
     "live-bond-expiry": "tsx src/liveBondExpirySmoke.ts",
-    "live-canonical": "tsx src/liveCanonicalSmoke.ts"
+    "live-canonical": "tsx src/liveCanonicalSmoke.ts",
+    "live-v3-hardened": "tsx src/liveV3HardenedSmoke.ts"
   },
   "dependencies": {
     "@zama-fhe/sdk": "3.9.2",
