@@ -32,21 +32,6 @@
     </div>
   </section>
 
-<section class="panel spy-panel" id="spy-round0" data-testid="spy-round0-panel">
-    <h2>Try to spy on Round 0 (live Chain 97 receipts)</h2>
-    <p class="spy-lead">Play the BscScan observer against a settled v3 hardened proof circle (<code>0xb383...9E61</code>), separate from the live interactive demo below. Pick an attack and inspect the real Chain 97 receipts. No wallet, no transaction.</p>
-    <div class="spy-actions" role="group" aria-label="Adversarial confidentiality probes">
-      <button type="button" class="spy-btn" data-probe="bidder" aria-pressed="true">1. Expose highest bidder</button>
-      <button type="button" class="spy-btn" data-probe="gas" aria-pressed="false">2. Trace who paid gas</button>
-      <button type="button" class="spy-btn" data-probe="winner" aria-pressed="false">3. Catch who won the pot</button>
-      <button type="button" class="spy-btn" data-probe="acl" aria-pressed="false">4. Peek at peer balance</button>
-    </div>
-    <div id="spy-readout" class="spy-readout" aria-live="polite"></div>
-    <div class="spy-footer">
-      <button type="button" id="spy-verify-live" class="spy-verify-btn">Verify live on Chain 97</button>
-      <p id="spy-rpc-status" class="spy-rpc-status">No wallet required. Reads current Chain 97 state on click.</p>
-    </div>
-  </section>
 
   <section class="panel" id="live-touch">
     <h2><span>Try the flow</span> <span class="tag" id="flowTag" data-testid="status-badge" data-badge>walletless demo</span> <span class="tag tag-guest" id="guestTag" data-testid="status-badge" data-badge>Guest Member #4 · 0xDemo…0004</span></h2>
@@ -71,6 +56,22 @@
     </ol>
     <p class="caption" id="flowCaption">Interactive simulation mirroring AjoShield.sol state transitions and ACL rules; switch to Live BSC Testnet to sign real FHE transactions through the hosted bot API.</p>
     <p class="log" id="flowLog" aria-live="polite" data-testid="status-bar">Idle - Guest Member #4 ready. Step 1 is clickable now, no wallet, no tBNB, no setup.</p>
+  </section>
+
+  <section class="panel spy-panel" id="spy-round0" data-testid="spy-round0-panel">
+    <h2>Try to spy on Round 0 (live Chain 97 receipts)</h2>
+    <p class="spy-lead">Play the BscScan observer against a settled v3 hardened proof circle (<code>0xb383...9E61</code>), separate from the live interactive demo above. Pick an attack and inspect the real Chain 97 receipts. No wallet, no transaction.</p>
+    <div class="spy-actions" role="group" aria-label="Adversarial confidentiality probes">
+      <button type="button" class="spy-btn" data-probe="bidder" aria-pressed="true">1. Expose highest bidder</button>
+      <button type="button" class="spy-btn" data-probe="gas" aria-pressed="false">2. Trace who paid gas</button>
+      <button type="button" class="spy-btn" data-probe="winner" aria-pressed="false">3. Catch who won the pot</button>
+      <button type="button" class="spy-btn" data-probe="acl" aria-pressed="false">4. Peek at peer balance</button>
+    </div>
+    <div id="spy-readout" class="spy-readout" aria-live="polite"></div>
+    <div class="spy-footer">
+      <button type="button" id="spy-verify-live" class="spy-verify-btn">Verify live on Chain 97</button>
+      <p id="spy-rpc-status" class="spy-rpc-status">No wallet required. Reads current Chain 97 state on click.</p>
+    </div>
   </section>
 
   <section class="panel"><h2>Honest status</h2>
