@@ -24,11 +24,27 @@
     <p class="pain">Powered by Zama FHE on BNB Chain: bids are compared while encrypted, and <strong>losing bids decrypt for nobody, not even the bidder</strong>. Nobody learns who needed cash urgently, and no organizer can cheat.</p>
     <p class="memorable">Encrypted random tie-break · Silent-zero withdrawals · Isolated v0.14 Credit Passport.</p>
     <p class="proof-chips"><span>v2.1 Chain 97 ✓</span><span>Canonical cUSDCMock ✓</span><span>121/121 tests</span><span>Sourcify exact_match</span></p>
-    <p><a class="btn btn-cta" href="#live-touch">Try the encrypted bid</a></p>
+    <p><a class="btn btn-cta" href="#live-touch">Try the encrypted bid</a> <a class="btn" href="#spy-round0">Try to spy, no wallet</a></p>
     <div class="hero-visual" aria-label="Four members around a sealed pot of 400">
       <span class="member">You<br><small>bid sealed</small></span><span class="member">Bot 1<br><small>bid sealed</small></span>
       <span class="pot">POT 400<br><small>winner sealed</small></span>
       <span class="member">Bot 2<br><small>bid sealed</small></span><span class="member">Bot 3<br><small>bid sealed</small></span>
+    </div>
+  </section>
+
+<section class="panel spy-panel" id="spy-round0" data-testid="spy-round0-panel">
+    <h2>Try to spy on Round 0 (live Chain 97 receipts)</h2>
+    <p class="spy-lead">Play the BscScan observer against a settled v3 hardened proof circle (<code>0xb383...9E61</code>), separate from the live interactive demo below. Pick an attack and inspect the real Chain 97 receipts. No wallet, no transaction.</p>
+    <div class="spy-actions" role="group" aria-label="Adversarial confidentiality probes">
+      <button type="button" class="spy-btn" data-probe="bidder" aria-pressed="true">1. Expose highest bidder</button>
+      <button type="button" class="spy-btn" data-probe="gas" aria-pressed="false">2. Trace who paid gas</button>
+      <button type="button" class="spy-btn" data-probe="winner" aria-pressed="false">3. Catch who won the pot</button>
+      <button type="button" class="spy-btn" data-probe="acl" aria-pressed="false">4. Peek at peer balance</button>
+    </div>
+    <div id="spy-readout" class="spy-readout" aria-live="polite"></div>
+    <div class="spy-footer">
+      <button type="button" id="spy-verify-live" class="spy-verify-btn">Verify live on Chain 97</button>
+      <p id="spy-rpc-status" class="spy-rpc-status">No wallet required. Reads current Chain 97 state on click.</p>
     </div>
   </section>
 
@@ -132,21 +148,6 @@
     </table>
   </section>
 
-  <section class="panel spy-panel" id="spy-round0" data-testid="spy-round0-panel">
-    <h2>Try to spy on Round 0 (live Chain 97 receipts)</h2>
-    <p class="spy-lead">Play the BscScan observer against a settled v3 hardened proof circle (<code>0xb383...9E61</code>), separate from the live interactive demo above. Pick an attack and inspect the real Chain 97 receipts. No wallet, no transaction.</p>
-    <div class="spy-actions" role="group" aria-label="Adversarial confidentiality probes">
-      <button type="button" class="spy-btn" data-probe="bidder" aria-pressed="true">1. Expose highest bidder</button>
-      <button type="button" class="spy-btn" data-probe="gas" aria-pressed="false">2. Trace who paid gas</button>
-      <button type="button" class="spy-btn" data-probe="winner" aria-pressed="false">3. Catch who won the pot</button>
-      <button type="button" class="spy-btn" data-probe="acl" aria-pressed="false">4. Peek at peer balance</button>
-    </div>
-    <div id="spy-readout" class="spy-readout" aria-live="polite"></div>
-    <div class="spy-footer">
-      <button type="button" id="spy-verify-live" class="spy-verify-btn">Verify live on Chain 97</button>
-      <p id="spy-rpc-status" class="spy-rpc-status">No wallet required. Reads current Chain 97 state on click.</p>
-    </div>
-  </section>
 
   <section class="panel">
     <h2>Honest limits</h2>
