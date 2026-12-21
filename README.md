@@ -19,7 +19,16 @@ Traditional Ajo and Tanda use fixed turns, while Chit Funds and Hui run open auc
 - BSC Testnet 97, canonical ERC-7984 `cUSDCMock` (`ConfidentialTokenWrappersRegistry` verified)
 - Public `potFull` proof anchored on-chain via `verifyPotFull` (`FHE.checkSignatures`)
 
-**Privacy boundary:** The winner is never published; member addresses and transaction timing remain public on-chain.
+**Public circle rules, private personal vulnerability, zero peer ACL.** The winner is never published; member addresses, circle creation and bonding times, fixed contribution and bond amounts, and round timing remain public on-chain.
+
+## Proof, not promises
+
+- Live demo, no wallet needed to try: https://ajoshield.pages.dev
+- Try to spy on Round 0 on the live demo: settled hardened proof circle `0xb3830C2cCBc788a7738305f8680441A905E49E61` on BSC Testnet (Chain 97), separate from the live interactive demo.
+- Batched bids receipt: `0x3c2e2db19449b27d35c34ac4e1106aa37920b039fd20042765aa9aae6b829239`
+- Settle receipt: `0x9fea2ef3ed224126ce3834c1c39e072ca75c0a64ebf3732e4e9060ee13693d03`
+- Identical payout envelopes receipt: `0xed24b00d90350712caf30561c85f8b221802acaed9d786bcaa717210b3629657`
+- Tests: **121/121** (Hardhat 17/17, Foundry 21/21, bot-runner 79/79, demo e2e 4/4).
 
 ## Live proof update, 18 Dec 2026: Chrome Live + canonical cUSDCMock PASS
 
@@ -280,7 +289,7 @@ settleRound in one encrypted step (no plaintext winner reveal needed).
 
 - Member addresses, membership, transaction timing and the fixed
   contribution target are public on the v2.1 live contract (Zama
-  encrypts amounts and balances, not addresses). On `feat/v3-hardening`,
+  encrypts amounts and balances, not addresses). In the hardened proof circle,
   `AjoShieldRelayer.submitRelayedBidsBatch` batches EIP-712 signed bids
   into one atomic transaction, `setStealthRecipient` routes ERC-7984
   payouts to unlinked addresses, and `submitWithZkMembership` provides
@@ -291,17 +300,17 @@ settleRound in one encrypted step (no plaintext winner reveal needed).
 - Aggregate dividend total is visible to each member at cycle end; if
   only one member ever offered a large discount for early cash, the
   total can hint at it. Individual rounds and losing bids stay sealed.
-  On `feat/v3-hardening`, FHE `maxDiscountBps` caps extreme bids and
+  In the hardened proof circle, FHE `maxDiscountBps` caps extreme bids and
   `reserveShift` diverts a slice of the winning discount into
   `_reservePool` (swept at cycle end via `sweepReserve()` with zero
   locked dust).
 - Withdrawal timing and amounts chosen can partially leak when members
-  withdraw individually. On `feat/v3-hardening`, permissionless
+  withdraw individually. In the hardened proof circle, permissionless
   `distributeRoundBatch()` executes branchless ERC-7984 transfers to
   every member in one transaction (winner receives net payout,
   non-winners receive encrypted zero; 3,048,000 tx HCU at N=8).
 - The bond caps default after an early win; it does not eliminate it.
-  On `feat/v3-hardening`, `holdbackShift` escrows a slice of early-round
+  In the hardened proof circle, `holdbackShift` escrows a slice of early-round
   payouts that auto-slashes after bond exhaustion, and `passportGate`
   zeroes unproven wallets' bids during early rounds using
   `AjoCreditPassport`. Reputation and group enforcement still matter, as
@@ -337,8 +346,8 @@ npm test            # Hardhat mock tests
 forge test -vv      # Foundry HCU benchmarks (needs Foundry installed)
 ```
 
-Tests (17 Dec 2026, v2): 92/92 total, Hardhat 17/17, Foundry HCU 9/9,
-bot-runner 63/63, demo-ui Playwright e2e 3/3. Coverage includes the
+Tests: 121/121 total, Hardhat 17/17, Foundry 21/21,
+bot-runner 79/79, demo-ui Playwright e2e 4/4. Coverage includes the
 full 4-member cycle, ACL denial (peer/outsider/submitter cannot decrypt
 a sealed bid even with the raw storage handle; peer cannot decrypt
 another member's bond; own accrued dividend undecryptable mid-cycle),
@@ -371,10 +380,10 @@ adapter wired 17 Dec 2026 (signerless encrypt + public decrypt,
 `node()` transport, bscTestnet preset; EIP-712 user decryption via a
 signer-bound instance in the operator live-round script only, never
 the shared judge API server). The mock adapter is test-only and never
-seeds a chain. Bot-runner unit tests: 63/63. See
+seeds a chain. Bot-runner unit tests: 79/79. See
 `bot-runner/README.md` and `bot-runner/LIVE-ROUND.md`.
 
-## Deployed: BSC Testnet v2 (17 Dec 2026, current)
+## Deployed: BSC Testnet (17 Dec 2026)
 
 v2 token, AjoShield, and factory deployed at block 149081032 for
 0.007809637 tBNB total gas, all Sourcify `exact_match`-verified.
