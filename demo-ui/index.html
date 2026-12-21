@@ -7,6 +7,7 @@
 <meta name="description" content="A savings circle with encrypted bids for early cash, so urgent need stays secret. Powered by Zama FHE on BNB Chain.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23d4af37'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="./spy-round0.css">
 </head>
 <body>
 <header class="topbar">
@@ -131,6 +132,22 @@
     </table>
   </section>
 
+  <section class="panel spy-panel" id="spy-round0" data-testid="spy-round0-panel">
+    <h2>Try to spy on Round 0 (live Chain 97 receipts)</h2>
+    <p class="spy-lead">Play the BscScan observer against a settled v3 hardened proof circle (<code>0xb383...9E61</code>), separate from the live interactive demo above. Pick an attack and inspect the real Chain 97 receipts. No wallet, no transaction.</p>
+    <div class="spy-actions" role="group" aria-label="Adversarial confidentiality probes">
+      <button type="button" class="spy-btn" data-probe="bidder" aria-pressed="true">1. Expose highest bidder</button>
+      <button type="button" class="spy-btn" data-probe="gas" aria-pressed="false">2. Trace who paid gas</button>
+      <button type="button" class="spy-btn" data-probe="winner" aria-pressed="false">3. Catch who won the pot</button>
+      <button type="button" class="spy-btn" data-probe="acl" aria-pressed="false">4. Peek at peer balance</button>
+    </div>
+    <div id="spy-readout" class="spy-readout" aria-live="polite"></div>
+    <div class="spy-footer">
+      <button type="button" id="spy-verify-live" class="spy-verify-btn">Verify live on Chain 97</button>
+      <p id="spy-rpc-status" class="spy-rpc-status">No wallet required. Reads current Chain 97 state on click.</p>
+    </div>
+  </section>
+
   <section class="panel">
     <h2>Honest limits</h2>
     <ul class="limits">
@@ -164,5 +181,6 @@
   <p>AjoShield · BNB Chain Privacy Hackathon, Zama track · submit by 16 Jan 2027 00:59 WAT · Demo clicks send no txs; Live BSC Testnet mode sends real chain-97 testnet txs when connected.</p>
 </footer>
 <script src="app.js"></script>
+  <script type="module" src="./spy-round0.js"></script>
 </body>
 </html>

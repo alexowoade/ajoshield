@@ -1,0 +1,176 @@
+.spy-panel,
+.spy-panel * {
+  box-sizing: border-box;
+}
+
+.spy-lead {
+  margin: 0.25rem 0 0.85rem;
+  font-size: 0.92rem;
+  opacity: 0.86;
+}
+
+.spy-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 0.55rem;
+  margin-bottom: 0.85rem;
+}
+
+.spy-btn {
+  appearance: none;
+  text-align: left;
+  padding: 0.62rem 0.78rem;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.28);
+  color: inherit;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.spy-btn:hover {
+  border-color: rgba(245, 158, 11, 0.75);
+}
+
+.spy-btn[aria-pressed="true"] {
+  border-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.spy-readout {
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 10px;
+  padding: 0.85rem 0.95rem;
+  background: rgba(2, 6, 23, 0.32);
+  min-width: 0;
+}
+
+.spy-readout-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.spy-readout-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.spy-badge {
+  display: inline-block;
+  padding: 0.18rem 0.52rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border: 1px solid rgba(239, 68, 68, 0.55);
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+  white-space: nowrap;
+}
+
+.spy-summary {
+  margin: 0 0 0.65rem;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.spy-facts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.82rem;
+}
+
+.spy-facts li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.spy-facts strong {
+  opacity: 0.8;
+}
+
+.spy-facts code,
+.spy-panel a {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.spy-envelopes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 0.45rem;
+  margin-top: 0.7rem;
+}
+
+.spy-envelope {
+  border: 1px dashed rgba(148, 163, 184, 0.45);
+  border-radius: 8px;
+  padding: 0.5rem 0.6rem;
+  font-size: 0.78rem;
+  background: rgba(15, 23, 42, 0.35);
+  min-width: 0;
+}
+
+.spy-envelope-label {
+  font-weight: 700;
+  display: block;
+  margin-bottom: 0.15rem;
+  overflow-wrap: anywhere;
+}
+
+.spy-envelope-tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.72rem;
+  opacity: 0.82;
+  overflow-wrap: anywhere;
+}
+
+.spy-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
+  font-size: 0.8rem;
+}
+
+.spy-verify-btn {
+  appearance: none;
+  padding: 0.4rem 0.72rem;
+  border-radius: 7px;
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  background: rgba(56, 189, 248, 0.14);
+  color: inherit;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.spy-verify-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.spy-rpc-status {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.76rem;
+  opacity: 0.9;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
