@@ -134,11 +134,7 @@
   <section class="panel">
     <h2>Honest limits</h2>
     <ul class="limits">
-      <li>Addresses, membership, timing, and the fixed contribution target are public on live v2.1 (Zama encrypts amounts, not addresses). In v3 hardening (deployed and Sourcify exact_match-verified on Chain 97), <code>AjoShieldRelayer</code> batches EIP-712 signed bids, routes payouts to stealth addresses, and exposes a ZK membership hook.</li>
       <li>The winner knows they won. Social inference inside a small circle remains fundamentally out of scope.</li>
-      <li>Aggregate dividend at cycle end can hint if one member offered a large discount for early cash. Individual rounds stay encrypted, and v3 adds FHE discount caps (<code>maxDiscountBps</code>) plus a cycle-end reserve slice (<code>reserveShift</code>).</li>
-      <li>Individual withdrawal timing can partly leak. v3 adds permissionless <code>distributeRoundBatch()</code> to send uniform silent-zero ERC-7984 transfers to every member in one transaction.</li>
-      <li>The bond caps default after an early win without eliminating it. v3 adds auto-slashing early-win holdback escrow (<code>holdbackShift</code>) and <code>AjoCreditPassport</code> early-round gating, while group trust still matters.</li>
       <li>Test token is open-faucet by design for judges. It is not a real asset.</li>
     </ul>
   </section>
