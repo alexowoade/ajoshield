@@ -442,7 +442,7 @@ export class LiveBscAjoClient {
     const eth=this.eth as Eip1193;
     try{
       this.onStatus("LIVE (2/2): approve once in MetaMask - faucet, deposit and bond batch together...");
-      const id=await Promise.race([eth.request({method:"wallet_sendCalls",params:[{version:"2.0.0",chainId:"0x61",from:address,atomicRequired:false,calls}]}),new Promise((_,r)=>setTimeout(()=>r(new Error("batch timeout")),120000))]) as string;
+      const sent=await Promise.race([eth.request({method:"wallet_sendCalls",params:[{version:"2.0.0",chainId:"0x61",from:address,atomicRequired:false,calls}]}),new Promise((_,r)=>setTimeout(()=>r(new Error("batch timeout")),120000))]) as string|{id:string}; const id=typeof sent==="string"?sent:sent.id;
       const deadline=Date.now()+180000;
       for(;;){
         const st=await eth.request({method:"wallet_getCallsStatus",params:[id]}) as {status?:number;receipts?:{status?:string}[]};
@@ -452,7 +452,7 @@ export class LiveBscAjoClient {
       }
     }catch(e){
       const code=(e as {code?:number})?.code;
-      if(code!==-32601&&code!==4200&&code!==4001) throw e;
+      if(code!==-32601&&code!==4200&&code!==4001&&code!==-32602) throw e;
       this.onStatus("LIVE: wallet batch unsupported, approving faucet, deposit and bond one by one...");
       for(const c of calls) await (await this.sendTx(c.to,c.data,1_200_000n)).wait();
     }
