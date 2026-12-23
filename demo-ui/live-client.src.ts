@@ -432,17 +432,30 @@ export class LiveBscAjoClient {
     if (this.tokenMode === "cUSDCMock")
       throw new Error("cUSDCMock faucet/wrap flow is unproven and not wired; use the AjoTestToken faucet path");
     const { sdk, address } = await this.ensure();
-    this.onStatus("LIVE (1/4): faucetMint — approve in MetaMask…");
-    await (await this.sendTx(this.tokenAddress,
-      new Interface(TOKEN_ABI).encodeFunctionData("faucetMint", [address, this.depositPerBot]), 400_000n)).wait();
-    this.onStatus("LIVE (2/4): " + FIRST_ENCRYPT_MESSAGE);
+    this.onStatus("LIVE (1/2): " + FIRST_ENCRYPT_MESSAGE);
     const enc = await sdk.encrypt({ values: [{ value: this.depositPerBot, type: "euint64" }], contractAddress: this.tokenAddress as never, userAddress: address as never });
-    this.onStatus("LIVE (3/4): confidentialTransferAndCall deposit — approve in MetaMask…");
-    await (await this.sendTx(this.tokenAddress,
-      new Interface(TOKEN_ABI).encodeFunctionData("confidentialTransferAndCall", [this.ajoAddress, enc.encryptedValues[0], enc.inputProof, "0x"]), 1_200_000n)).wait();
-    this.onStatus("LIVE (4/4): postBondFromDeposit — approve in MetaMask…");
-    await (await this.sendTx(this.ajoAddress,
-      new Interface(AJO_ABI).encodeFunctionData("postBondFromDeposit", []), 800_000n)).wait();
+    const calls=[
+      {to:this.tokenAddress,data:new Interface(TOKEN_ABI).encodeFunctionData("faucetMint",[address,this.depositPerBot])},
+      {to:this.tokenAddress,data:new Interface(TOKEN_ABI).encodeFunctionData("confidentialTransferAndCall",[this.ajoAddress,enc.encryptedValues[0],enc.inputProof,"0x"])},
+      {to:this.ajoAddress,data:new Interface(AJO_ABI).encodeFunctionData("postBondFromDeposit",[])},
+    ];
+    const eth=this.eth as Eip1193;
+    try{
+      this.onStatus("LIVE (2/2): approve once in MetaMask - faucet, deposit and bond batch together...");
+      const id=await Promise.race([eth.request({method:"wallet_sendCalls",params:[{version:"2.0.0",chainId:"0x61",from:address,atomicRequired:false,calls}]}),new Promise((_,r)=>setTimeout(()=>r(new Error("batch timeout")),120000))]) as string;
+      const deadline=Date.now()+180000;
+      for(;;){
+        const st=await eth.request({method:"wallet_getCallsStatus",params:[id]}) as {status?:number;receipts?:{status?:string}[]};
+        if(st?.status===200){ if(st.receipts?.some(r=>r.status!=="0x1")) throw new Error("Batch transaction reverted on chain"); break; }
+        if(Date.now()>deadline) throw new Error("Batch not mined in 180s; check MetaMask activity before retrying");
+        await new Promise(r=>setTimeout(r,2000));
+      }
+    }catch(e){
+      const code=(e as {code?:number})?.code;
+      if(code!==-32601&&code!==4200) throw e;
+      this.onStatus("LIVE: wallet batch unsupported, approving faucet, deposit and bond one by one...");
+      for(const c of calls) await (await this.sendTx(c.to,c.data,1_200_000n)).wait();
+    }
     return { bonded: [address, ...this.botAddresses], sample: false };
   }
   /** On-chain bid state for the judge; null if the read fails/hangs. */
