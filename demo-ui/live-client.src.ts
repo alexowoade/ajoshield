@@ -205,7 +205,7 @@ export class LiveBscAjoClient {
     return accounts;
   }
   private async ensureChain(eth: Eip1193) {
-    let chainId = (await eth.request({ method: "eth_chainId" })) as string;
+    let chainId = (await Promise.race([eth.request({ method: "eth_chainId" }), new Promise((_,r)=>setTimeout(()=>r(new Error("eth_chainId timeout 10s: wallet not responding, unlock MetaMask and retry")),10000))])) as string;
     if (chainId === "0x61") return;
     try {
       await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0x61" }] });
@@ -218,7 +218,7 @@ export class LiveBscAjoClient {
         blockExplorerUrls: ["https://testnet.bscscan.com"],
       }] });
     }
-    chainId = (await eth.request({ method: "eth_chainId" })) as string;
+    chainId = (await Promise.race([eth.request({ method: "eth_chainId" }), new Promise((_,r)=>setTimeout(()=>r(new Error("eth_chainId timeout 10s after switch")),10000))])) as string;
     if (chainId !== "0x61") throw new Error(`Wallet is on chain ${chainId}, not BSC Testnet 97 (0x61); switch network in MetaMask and retry`);
   }
   /**
@@ -257,7 +257,7 @@ export class LiveBscAjoClient {
         ])) as string[];
         if (hasMember(accounts)) {
           await this.ensureChain(this.eth);
-          return { sdk: this.sdk, provider: this.provider, signer: await this.provider.getSigner(member), address: member };
+          return { sdk: this.sdk, provider: this.provider, signer: await Promise.race([this.provider.getSigner(member), new Promise((_,r)=>setTimeout(()=>r(new Error("getSigner timeout 10s")),10000))]) as never, address: member };
         }
       } catch { /* locked / revoked / hung: fall through to re-auth */ }
     }
@@ -284,10 +284,10 @@ export class LiveBscAjoClient {
       await this.ensureChain(eth);
     } catch (err) { throw walletError(err); }
     if (this.sdk && this.provider && this.eth === eth) {
-      return { sdk: this.sdk, provider: this.provider, signer: await this.provider.getSigner(address), address };
+      return { sdk: this.sdk, provider: this.provider, signer: await Promise.race([this.provider.getSigner(address), new Promise((_,r)=>setTimeout(()=>r(new Error("getSigner timeout 10s")),10000))]) as never, address };
     }
     const provider = new BrowserProvider(eth as never);
-    const signer = await provider.getSigner(address);
+    const signer = await Promise.race([provider.getSigner(address), new Promise((_,r)=>setTimeout(()=>r(new Error("getSigner timeout 10s")),10000))]) as never;
     const sdk = new ZamaSDK(createConfig({
       chains: [bscTestnet], ethereum: eth as never,
       storage: indexedDBStorage, relayers: { [bscTestnet.id]: web() },

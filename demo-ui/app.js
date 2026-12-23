@@ -441,8 +441,8 @@ function warmupRetryError(stepLabel, btnLabel, err, extraLogId) {
 async function createCircle() {
   if (isLive()) {
     $('createBtn').disabled = true;
-    log('createStatus', 'LIVE: requesting EIP-712 creator signature and deploying a fresh Chain 97 circle via the bot runner...');
-    log('flowLog', 'LIVE: sign the 0-gas EIP-712 creator prompt in MetaMask to deploy your fresh circle.');
+    log('createStatus', 'LIVE: deploying a fresh Chain 97 circle via the bot runner...');
+    log('flowLog', 'LIVE: no signature needed for Create. Bots deploy and bond, then you faucet and bond.');
   }
   try {
     const r = await state.client.createCircle();
