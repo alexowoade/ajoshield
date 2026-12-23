@@ -425,7 +425,25 @@ function stepError(step, err) {
   render();
 }
 
+function isWarmupErr(err) {
+  const msg = String(err && err.message ? err.message : err || '');
+  return /\b(502|503|504)\b|bad gateway|service unavailable|gateway timeout|failed to fetch|networkerror|aborted|timed out|timeout/i.test(msg);
+}
+
+function warmupRetryError(stepLabel, btnLabel, err, extraLogId) {
+  const detail = String(err && err.message ? err.message : err || 'gateway timeout').slice(0, 140);
+  const msg = 'LIVE ' + stepLabel + ': bot runner warming up (' + detail + '). Your session is intact - wait a moment and click "' + btnLabel + '" again to retry this step.';
+  log('flowLog', msg);
+  if (extraLogId) log(extraLogId, msg);
+  render();
+}
+
 async function createCircle() {
+  if (isLive()) {
+    $('createBtn').disabled = true;
+    log('createStatus', 'LIVE: requesting EIP-712 creator signature and deploying a fresh Chain 97 circle via the bot runner...');
+    log('flowLog', 'LIVE: sign the 0-gas EIP-712 creator prompt in MetaMask to deploy your fresh circle.');
+  }
   try {
     const r = await state.client.createCircle();
     state.phase = 'created'; persistLive();
@@ -438,10 +456,17 @@ async function createCircle() {
     }
     log('potLog', (isLive() ? 'LIVE' : 'Idle') + ' - circle created. 0 of 4 sealed entries.');
     renderPeers(); render();
-  } catch (err) { stepError('create circle', err); }
+  } catch (err) {
+    if (isLive() && isWarmupErr(err)) return warmupRetryError('create circle', 'Create my circle (live)', err, 'createStatus');
+    stepError('create circle', err);
+  }
 }
 
 async function faucetBond() {
+  if (isLive()) {
+    $('faucetBtn').disabled = true;
+    log('flowLog', 'LIVE: encrypting deposit in browser and building Zama FHE input proof (~5-7s), then confirming faucetMint, deposit, and bond on Chain 97...');
+  }
   try {
     await state.client.faucetBond();
     state.phase = 'bonded'; persistLive();
@@ -449,10 +474,17 @@ async function faucetBond() {
       ? 'LIVE: faucetMint, encrypted deposit and postBondFromDeposit confirmed on chain 97. All 4 members bonded, circle Active, Round 0 open. Now slide your sealed bid.'
       : 'DEMO: faucetMint(guest, 450) → confidentialTransferAndCall deposit → postBondFromDeposit. All 4 members BONDED (sample), circle Active, Round 0 open. Now slide your sealed bid.');
     renderPeers(); render();
-  } catch (err) { stepError('faucet + bond', err); }
+  } catch (err) {
+    if (isLive() && isWarmupErr(err)) return warmupRetryError('faucet + bond', 'Faucet and post bond (live)', err);
+    stepError('faucet + bond', err);
+  }
 }
 
 async function submitBid() {
+  if (isLive()) {
+    $('bidBtn').disabled = true;
+    log('flowLog', 'LIVE: encrypting your discount bid in browser and building Zama FHE input proof (~5-7s) - plaintext bid never leaves your browser...');
+  }
   try {
     const bid = Number($('bidSlider').value);
     const r = await state.client.submitEntry(bid);
@@ -466,13 +498,16 @@ async function submitBid() {
       log('potLog', '4 of 4 sealed entries submitted (demo). Settle to reveal the public pot-full proof - and nothing else.');
     }
     renderPeers(); render();
-  } catch (err) { stepError('sealed bid', err); }
+  } catch (err) {
+    if (isLive() && isWarmupErr(err)) return warmupRetryError('sealed bid', 'Submit sealed bid (live)', err);
+    stepError('sealed bid', err);
+  }
 }
 
 async function settle() {
   $('settleBtn').disabled = true;
   log('flowLog', isLive()
-    ? 'LIVE: settleRound running on chain 97, then public potFull decryption and on-chain verifyPotFull anchoring…'
+    ? 'LIVE: settleRound running on chain 97, then two-step public potFull decryption (13-actor KMS proof) and on-chain verifyPotFull anchoring...'
     : 'DEMO: settleRound running… simulated public potFull decryption only. Live v2 anchors it on-chain via verifyPotFull / FHE.checkSignatures.');
   try {
     const r = await state.client.settleRound();
@@ -481,29 +516,40 @@ async function settle() {
     if (isLive()) {
       log('flowLog', 'LIVE: roundSettled = ' + r.roundSettled + ', potFull = ' + r.potFull + (r.settleTxHash ? ', settle tx ' + r.settleTxHash : '') + '. That is all anyone sees. Every claimable balance updated obliviously; whose jumped stays sealed. Decrypt your own payout to learn your outcome.');
       log('potLog', 'ROUND SETTLED · POT FULL - LIVE potFull proof: pot filled = ' + r.potFull + (r.proofBytes ? ' (' + r.proofBytes + '-byte KMS proof)' : '') + (r.verifyTxHash ? ', anchored on-chain by verifyPotFull tx ' + r.verifyTxHash + '.' : r.potFullVerified ? ', already anchored on-chain.' : ', on-chain verify not anchored: ' + (r.verifyError || 'unknown') + '.') + ' Winner and amounts stay sealed.');
-      log('decryptLog', 'Round settled (live). Decrypt your own payout in Step 5 - only your balance, only for you.');
+      log('decryptLog', 'Round settled (live). Decrypt your own payout in Step 5 via 0-gas EIP-712 permit - only your balance, only for you.');
     } else {
       log('flowLog', 'DEMO: roundSettled = ' + r.roundSettled + ', potFull = ' + r.potFull + '. That is all anyone sees. Every claimable balance updated obliviously; whose jumped stays sealed. Decrypt your own payout to learn your outcome.');
       log('potLog', 'ROUND SETTLED · POT FULL - DEMO potFull proof: pot filled = true (sample). Live v2 proved relayer public decryption potFull=true and anchored it on-chain with FHE.checkSignatures (verifyPotFull tx 0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b). Winner and amounts stay sealed.');
       log('decryptLog', 'Round settled (demo). Decrypt your own payout in Step 5 - only your balance, only for you.');
     }
     render();
-  } catch (err) { stepError('settle', err); }
+  } catch (err) {
+    if (isLive() && isWarmupErr(err)) return warmupRetryError('settle', 'Settle round (live)', err);
+    stepError('settle', err);
+  }
 }
 
 async function decryptPayout() {
+  if (isLive()) {
+    $('decryptBtn').disabled = true;
+    log('decryptLog', 'LIVE: requesting 0-gas EIP-712 permit (cached in browser session - clear payout never touches the chain) and asking the 13-actor threshold KMS to re-encrypt for your key...');
+    log('flowLog', 'LIVE: two-step decrypt in progress (0-gas EIP-712 permit -> 13-actor KMS re-encryption -> local browser unlock)...');
+  }
   try {
     const r = await state.client.decryptOwn();
     state.phase = 'decrypted'; persistLive();
     const outcome = r.claimable > 0
       ? 'You took the pot this round; peers cannot see that, and your losing-bid privacy held either way.'
       : 'No jump this round; peers cannot tell whether you bid 0 or bid and lost. Your dividend share accrues encrypted and unlocks only after the final round.';
-    log('decryptLog', (isLive() ? 'LIVE EIP-712 user-decryption' : 'DEMO user-decryption') + ': your claimable payout is ' + r.claimable + (isLive() ? ' (decrypted by your wallet only). ' : ' (sample data). ') + outcome);
+    log('decryptLog', (isLive() ? 'LIVE 0-gas EIP-712 user-decryption' : 'DEMO user-decryption') + ': your claimable payout is ' + r.claimable + (isLive() ? ' (decrypted locally via 13-actor KMS - clear payout never touched the chain). ' : ' (sample data). ') + outcome);
     log('flowLog', isLive()
       ? 'LIVE Round 0 complete. Peek at a peer below to verify live KMS ACL denial, or start a new live circle (Step 1 then spends bot tBNB again).'
       : 'DEMO round complete. Reset the demo circle and replay with a higher or lower urgency bid.');
     render();
-  } catch (err) { stepError('decrypt payout', err); }
+  } catch (err) {
+    if (isLive() && isWarmupErr(err)) return warmupRetryError('decrypt payout', 'Decrypt my payout (live)', err, 'decryptLog');
+    stepError('decrypt payout', err);
+  }
 }
 
 function resetDemo() {
@@ -538,7 +584,9 @@ async function setMode(mode) {
       // the first slow answer. 3 attempts, 12s each, 503/network only.
       let health = null, healthErr = null;
       for (let attempt = 1; attempt <= 3 && !health; attempt++) {
-        log('modeHint','Checking bot runner health…' + (attempt > 1 ? ' (retry ' + attempt + '/3)' : ''));
+        log('modeHint', attempt === 1
+          ? 'Checking bot runner health...'
+          : 'Bot runner warming up (retrying ' + attempt + '/3)...');
         try {
           const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 12000);
           const r = await fetch(CONFIG.apiBase + '/api/health', { signal: ctl.signal }); clearTimeout(t);
@@ -546,13 +594,14 @@ async function setMode(mode) {
           else {
             let detail = '';
             try { const j = await r.json(); if (j && j.error) detail = ': ' + j.error; } catch (e) { /* non-JSON */ }
-            healthErr = new Error('bot runner unavailable (' + r.status + detail + ')');
-            if (r.status !== 503) break;
+            const retryable = r.status === 502 || r.status === 503 || r.status === 504;
+            healthErr = new Error((retryable ? 'bot runner warming up' : 'bot runner unavailable') + ' (' + r.status + detail + ') - retry Live in a few seconds');
+            if (!retryable) break;
           }
         } catch (e) { healthErr = e; }
-        if (!health && attempt < 3) await new Promise((res) => setTimeout(res, 1000 * attempt));
+        if (!health && attempt < 3) await new Promise((res) => setTimeout(res, 1500 * attempt));
       }
-      if (!health) throw healthErr || new Error('bot runner unavailable');
+      if (!health) throw healthErr || new Error('bot runner unavailable - retry Live in a few seconds');
       if (!window.AjoLiveClient) await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'live-sdk.bundle.js'; sc.onload = res; sc.onerror = () => rej(new Error('live bundle missing: run npm run build:live')); document.head.appendChild(sc); });
       state.mode = 'live'; state.phase = 'idle';
       state.client = new window.AjoLiveClient.LiveBscAjoClient({ apiBase: CONFIG.apiBase, onStatus: (m) => log('flowLog', m) });
