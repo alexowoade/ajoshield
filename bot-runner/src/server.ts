@@ -172,7 +172,7 @@ export function createJudgeApiServer(deps:ServerDeps):Server&{warmBalances():Pro
         if(typeof h!=="string"||h.length!==job.token.length||!timingSafeEqual(Buffer.from(h),Buffer.from(job.token))){
           send(res,403,{error:"Missing or wrong x-session-token"},cors);return;}
         if(job.status==="running"){send(res,202,{status:"running"},cors);return;}
-        if(job.status==="failed"){send(res,502,{status:"failed",error:job.error},cors);return;}
+        if(job.status==="failed"){send(res,500,{status:"failed",error:job.error},cors);return;}
         send(res,200,{status:"done",result:job.result},cors);return;
       }
       if(method==="POST"&&pathname==="/api/sessions"){
