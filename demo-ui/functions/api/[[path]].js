@@ -25,7 +25,8 @@ export async function onRequest(context) {
   }
 
   try {
-    const upstream = await fetch(target, init);
+    let upstream;
+    for (let i=0;i<3;i++){ try{ upstream=await fetch(target,init); break; }catch(e){ if(i===2) throw e; await new Promise(r=>setTimeout(r,1000)); } }
     const responseHeaders = new Headers(upstream.headers);
     responseHeaders.delete('access-control-allow-origin');
     responseHeaders.delete('access-control-allow-credentials');
