@@ -77,7 +77,7 @@ export function createJudgeApiServer(deps:ServerDeps):Server&{warmBalances():Pro
   const cors=deps.corsOrigin??"*", trust=deps.trustProxy??false;
   const minGas=deps.minBotGasWei??15_000_000_000_000_000n;
   const bids=deps.defaultBotBids??([10n,0n,30n] as const);
-  const limiter=deps.limiter??new SessionRateLimiter({windowMs:3600_000,maxPerIp:5,maxPerWallet:2,maxGlobal:20});
+  const limiter=deps.limiter??new SessionRateLimiter({windowMs:3600_000,maxPerIp:20,maxPerWallet:10,maxGlobal:20});
   const botSet=new Set(deps.runner.botAddresses.map(a=>a.toLowerCase()));
   const sessions=new Map<string,Stored>();
   const inFlightByWallet=new Map<string,{jobId:string;token:string}>();
