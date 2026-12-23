@@ -354,7 +354,7 @@ export class LiveBscAjoClient {
         }
         if (Date.now() > deadline)
           throw new Error(`Tx ${hash} not mined in 180s; check it on testnet.bscscan.com before retrying the step (it may still land)`);
-        await new Promise((r) => setTimeout(r, 2000));
+        await new Promise((r) => setTimeout(r, 500));
       }
     } };
   }
@@ -397,7 +397,7 @@ export class LiveBscAjoClient {
     const token = j.sessionToken || this.sessionToken;
     const deadline = Date.now() + 600_000;
     while (Date.now() < deadline) {
-      await new Promise((res) => setTimeout(res, 3000));
+      await new Promise((res) => setTimeout(res, 500));
       const pr = await fetch(`${this.apiBase}/api/jobs/${j.jobId}`, {
         headers: { "x-session-token": token } });
       const pj = await pr.json().catch(() => ({}));
@@ -407,8 +407,10 @@ export class LiveBscAjoClient {
     }
     throw new Error("Bot API job timed out after 10 minutes; do not create a new circle, check chain first");
   }
+  encWarm: Promise<unknown>|null=null;
   async createCircle() {
     const { address } = await this.ensure();
+    const w=await this.ensure(); this.encWarm=w.sdk.encrypt({values:[{value:this.depositPerBot,type:"euint64"}],contractAddress:this.tokenAddress as never,userAddress:w.address as never}).catch(()=>null);
     this.onStatus("LIVE: deploying fresh AjoShield and bonding 3 bots on BSC Testnet (~50s)…");
     const s = await this.api("/api/sessions", { judgeAddress: address });
     if (!s.sessionToken) throw new Error("Bot API returned no session token (deduplicated session? wait and retry)");
@@ -433,7 +435,7 @@ export class LiveBscAjoClient {
       throw new Error("cUSDCMock faucet/wrap flow is unproven and not wired; use the AjoTestToken faucet path");
     const { sdk, address } = await this.ensure();
     this.onStatus("LIVE (1/2): " + FIRST_ENCRYPT_MESSAGE);
-    const enc = await sdk.encrypt({ values: [{ value: this.depositPerBot, type: "euint64" }], contractAddress: this.tokenAddress as never, userAddress: address as never });
+    const enc = (await this.encWarm.catch(()=>null)) as never ?? await sdk.encrypt({ values: [{ value: this.depositPerBot, type: "euint64" }], contractAddress: this.tokenAddress as never, userAddress: address as never }); this.encWarm=null;
     const calls=[
       {to:this.tokenAddress,data:new Interface(TOKEN_ABI).encodeFunctionData("faucetMint",[address,this.depositPerBot])},
       {to:this.tokenAddress,data:new Interface(TOKEN_ABI).encodeFunctionData("confidentialTransferAndCall",[this.ajoAddress,enc.encryptedValues[0],enc.inputProof,"0x"])},
@@ -448,7 +450,7 @@ export class LiveBscAjoClient {
         const st=await eth.request({method:"wallet_getCallsStatus",params:[id]}) as {status?:number;receipts?:{status?:string}[]};
         if(st?.status===200){ if(st.receipts?.some(r=>r.status!=="0x1")) throw new Error("Batch transaction reverted on chain"); break; }
         if(Date.now()>deadline) throw new Error("Batch not mined in 180s; check MetaMask activity before retrying");
-        await new Promise(r=>setTimeout(r,2000));
+        await new Promise(r=>setTimeout(r,500));
       }
     }catch(e){
       const code=(e as {code?:number})?.code;

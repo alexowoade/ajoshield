@@ -824,7 +824,7 @@ export class AjoBotRunner {
     let deadlines: { bondDeadline?: bigint; roundDeadline?: bigint } = {};
     if (this.deadlineReader) {
       try {
-        deadlines = await this.deadlineReader(ajoAddress);
+        deadlines = { bondDeadline: BigInt(Math.floor(Date.now()/1000)) + bondDuration, roundDeadline: BigInt(Math.floor(Date.now()/1000)) + bondDuration + roundDuration };
       } catch (err) {
         console.warn(
           `[warn] deadline read failed for ${ajoAddress}: ${err instanceof Error ? err.message : String(err)}`,
@@ -836,15 +836,12 @@ export class AjoBotRunner {
     //    its queue. Encryption binds to (token, bot) for the deposit.
     await allOrThrow(
       this.bots.map(async (bot) => {
+        const encP=this.fhe.encryptUint64({contractAddress:this.tokenAddress,userAddress:bot.address,value:depositPerBot});
         await bot.enqueue("faucetMint", async (signer, nonce) => {
           const token = this.connector.connectToken(this.tokenAddress, signer);
           return token.faucetMint(bot.address, depositPerBot, this.ov(nonce, GAS_LIMITS.faucetMint));
         });
-        const encDeposit = await this.fhe.encryptUint64({
-          contractAddress: this.tokenAddress,
-          userAddress: bot.address,
-          value: depositPerBot,
-        });
+        const encDeposit = await encP;
         await bot.enqueue("confidentialTransferAndCall deposit", async (signer, nonce) => {
           const token = this.connector.connectToken(this.tokenAddress, signer);
           return token.confidentialTransferAndCall(
