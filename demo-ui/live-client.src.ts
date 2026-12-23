@@ -401,7 +401,7 @@ export class LiveBscAjoClient {
       const pr = await fetch(`${this.apiBase}/api/jobs/${j.jobId}`, {
         headers: { "x-session-token": token } });
       const pj = await pr.json().catch(() => ({}));
-      if (pr.status === 202) continue;
+      if (pr.status === 202 || pr.status === 502 || pr.status === 503 || pr.status === 504) continue;
       if (!pr.ok) throw new Error(pj.error ?? `Bot API error (${pr.status})`);
       return pj.result;
     }
