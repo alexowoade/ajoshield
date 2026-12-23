@@ -26,7 +26,7 @@ function resolveApiBase(loc) {
     // judges stay on the pages.dev origin. Local static serving keeps
     // ?api=http://127.0.0.1:8787.
     if (loc.protocol === 'https:' && loc.hostname !== 'localhost' && loc.hostname !== '127.0.0.1') {
-      return loc.origin.replace(/\/+$/, '');
+      return 'https://ajoshield-api.duckdns.org';
     }
   } catch { /* fall through to demo-only */ }
   return '';
