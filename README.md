@@ -289,9 +289,11 @@ settleRound in one encrypted step (no plaintext winner reveal needed).
 
 > **v3 Hardening deployed on BSC Testnet (Chain 97, Sourcify `exact_match`, blocks 149666319-149666333):** `AjoShieldFactory` `0xc37A7B8DB950537Eae87e615E7BfeE155d1Bb728` (`isCanonicalToken(cUSDCMock) = true`), `AjoCreditPassport` `0xd0DB3E45277D61573279414e71A859329f0A79F4`, and `AjoShieldRelayer` `0x53E694340aAC062deB1003AF4Fe7252C98594188`. Live canonical hardened circle `0x49aF841d1E200b18B608287a3128d1045F839174` (`createHardenedCircle` tx `0xbd06e003942ecaf08102fab0b0e85eae066ffa6392ffd9e0b06cf33a67ad708d`, `isCanonicalCircle = true`, `HardeningConfigured(2000, 3, 2, 0)`, relayer wired). The live bot API and demo circle remain pinned to the proven v2.1 addresses until bot-runner cutover.
 
-- Member addresses, membership, transaction timing and the fixed
-  contribution target are public on the v2.1 live contract (Zama
-  encrypts amounts and balances, not addresses). In the hardened proof circle,
+- **Confidential, not anonymous — not a mixer:** Member addresses,
+  membership, transaction timing and the fixed `contributionTarget` /
+  `bondTarget` are public by design on the v2.1 live contract so anyone
+  can verify circle rules before joining (Zama encrypts amounts and
+  balances as handles, not addresses). In the hardened proof circle,
   `AjoShieldRelayer.submitRelayedBidsBatch` batches EIP-712 signed bids
   into one atomic transaction, `setStealthRecipient` routes ERC-7984
   payouts to unlinked addresses, and `submitWithZkMembership` provides
@@ -325,6 +327,16 @@ settleRound in one encrypted step (no plaintext winner reveal needed).
   surplus `_deposit` into claimable (zeroing both, so a second reclaim
   moves zero), then `withdraw()` pays it out. Surplus is only
   reclaimable at cycle end, not mid-cycle.
+- **Threshold KMS, relayer & measured HCU bounds:** Decryption is a
+  two-step trip governed by Zama's 13-actor threshold KMS (public
+  `potFull` proofs verified on-chain via `FHE.checkSignatures`; private
+  balances decrypted locally via 0-gas EIP-712 browser permits). BSC
+  Testnet uses Zama's keyless testnet relayer (self-hostable on
+  mainnet). Outbound ERC-7984 transfers use select-to-zero semantics
+  and account strictly for the returned moved handle rather than
+  assuming revert-on-insufficient. `settleRound()` measures `11.07M`
+  total tx HCU / `4.28M` depth HCU at N=8 — reported as measured rather
+  than assuming Chain 97 HCU ceilings.
 
 ## Verified stack (16 Dec 2026)
 
