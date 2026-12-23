@@ -452,7 +452,7 @@ export class LiveBscAjoClient {
       }
     }catch(e){
       const code=(e as {code?:number})?.code;
-      if(code!==-32601&&code!==4200) throw e;
+      if(code!==-32601&&code!==4200&&code!==4001) throw e;
       this.onStatus("LIVE: wallet batch unsupported, approving faucet, deposit and bond one by one...");
       for(const c of calls) await (await this.sendTx(c.to,c.data,1_200_000n)).wait();
     }
