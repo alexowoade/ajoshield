@@ -122,7 +122,7 @@ class LiveBscAjoClient {
 }
 
 const state = {
-  mode: 'demo', // 'demo' | 'live' — live uses the bot API + bundle
+  mode: 'demo', // 'demo' | 'live' - live uses the bot API + bundle
   account: null, // optional wallet; never gates the demo
   ethereum: null, // EIP-6963-selected provider (MetaMask preferred)
   connecting: false,
@@ -311,11 +311,11 @@ function requestWithTimeout(eth, method, ms) {
 }
 function walletErrorText(err) {
   const code = err && err.code;
-  if (code === 4100) return 'the selected MetaMask account is not authorized for this site — unlock MetaMask, select the circle member account, click Connect wallet and approve, then retry the step. Nothing was sent; the circle is preserved, do not reload';
+  if (code === 4100) return 'the selected MetaMask account is not authorized for this site - unlock MetaMask, select the circle member account, click Connect wallet and approve, then retry the step. Nothing was sent; the circle is preserved, do not reload';
   if (code === 4001) return 'you rejected the request in the wallet';
-  if (code === -32002) return 'a wallet request is already pending — click the MetaMask icon in the toolbar and approve it there, then click Connect again';
+  if (code === -32002) return 'a wallet request is already pending - click the MetaMask icon in the toolbar and approve it there, then click Connect again';
   if (code === 'AJO_WALLET_TIMEOUT') return err.message;
-  if (code === -32603) return 'the wallet returned an internal error — unlock MetaMask, disable other wallet extensions (or set MetaMask as default), fully restart Chrome to clear any stuck pending request, then click Connect again. ' + walletDiag();
+  if (code === -32603) return 'the wallet returned an internal error - unlock MetaMask, disable other wallet extensions (or set MetaMask as default), fully restart Chrome to clear any stuck pending request, then click Connect again. ' + walletDiag();
   return err && err.message ? err.message : String(err);
 }
 function bindAccountsChanged(eth) {
@@ -333,7 +333,7 @@ function bindAccountsChanged(eth) {
 async function connectWallet() {
   // Optional upgrade only. Failure here never blocks the guest demo.
   if (state.connecting) {
-    log('walletStatus', 'Wallet: a connection request is already open — click the MetaMask icon in the toolbar and approve it there.');
+    log('walletStatus', 'Wallet: a connection request is already open - click the MetaMask icon in the toolbar and approve it there.');
     return;
   }
   const eth = await getEthereum();
@@ -345,7 +345,7 @@ async function connectWallet() {
   const btn = $('connectBtn');
   btn.disabled = true;
   btn.textContent = 'Waiting for wallet… check MetaMask icon';
-  log('walletStatus', 'Wallet: requesting connection — approve in the MetaMask popup (or click the MetaMask toolbar icon if no popup appears)… ' + walletDiag());
+  log('walletStatus', 'Wallet: requesting connection - approve in the MetaMask popup (or click the MetaMask toolbar icon if no popup appears)… ' + walletDiag());
   try {
     // Already-authorized fast path: eth_accounts returns instantly
     // with no prompt when this site is already connected. A -32603
@@ -363,7 +363,7 @@ async function connectWallet() {
     bindEthereum(eth); // same object the live bundle will sign with
     let chainId = await eth.request({ method: 'eth_chainId' });
     if (chainId !== CONFIG.chainIdHex) {
-      log('walletStatus', 'Wallet: connected ' + short(state.account) + ' — requesting switch to BSC testnet (97)…');
+      log('walletStatus', 'Wallet: connected ' + short(state.account) + ' - requesting switch to BSC testnet (97)…');
       try {
         await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: CONFIG.chainIdHex }] });
       } catch (switchErr) {
@@ -388,7 +388,7 @@ async function connectWallet() {
     renderModeLabels();
   } catch (err) {
     btn.textContent = 'Connect wallet (BSC Testnet 97, optional)';
-    log('walletStatus', 'Wallet: connection failed — ' + walletErrorText(err) + '. The guest demo is unaffected.');
+    log('walletStatus', 'Wallet: connection failed - ' + walletErrorText(err) + '. The guest demo is unaffected.');
   } finally {
     state.connecting = false;
     btn.disabled = false;
@@ -397,7 +397,7 @@ async function connectWallet() {
 
 const isLive = () => state.mode === 'live';
 const MODE_LABELS = {
-  demo: { badge: 'DEMO MODE — walletless simulation', flowTag: 'demo skeleton', peekTag: 'sample handles', tag: 'demo',
+  demo: { badge: 'DEMO MODE - walletless simulation', flowTag: 'demo skeleton', peekTag: 'sample handles', tag: 'demo',
     buttons: { createBtn: 'Create my circle (demo)', faucetBtn: 'Faucet and post bond (demo)', bidBtn: 'Submit sealed bid (demo)', settleBtn: 'Settle round (demo)', decryptBtn: 'Decrypt my payout (demo)', resetBtn: 'Reset demo circle' } },
   live: { badge: 'LIVE BSC TESTNET · Chain 97', flowTag: 'live chain 97', peekTag: 'live KMS ACL', tag: 'live',
     buttons: { createBtn: 'Create my circle (live)', faucetBtn: 'Faucet and post bond (live)', bidBtn: 'Submit sealed bid (live)', settleBtn: 'Settle round (live)', decryptBtn: 'Decrypt my payout (live)', resetBtn: 'Start new live circle' } },
@@ -436,7 +436,7 @@ async function createCircle() {
       log('createStatus', 'DEMO circle created: [' + r.members.join(', ') + '], Round 0, clean session #' + state.session + '. No chain transaction happened; live version deploys a fresh AjoShield per judge via the bot runner.');
       log('flowLog', 'DEMO: circle ready. Next, faucet and post your bond.');
     }
-    log('potLog', (isLive() ? 'LIVE' : 'Idle') + ' — circle created. 0 of 4 sealed entries.');
+    log('potLog', (isLive() ? 'LIVE' : 'Idle') + ' - circle created. 0 of 4 sealed entries.');
     renderPeers(); render();
   } catch (err) { stepError('create circle', err); }
 }
@@ -459,11 +459,11 @@ async function submitBid() {
     state.phase = 'submitted'; persistLive();
     if (isLive()) {
       log('flowLog', 'LIVE: sealed bid submitted on chain 97. Peers see only encrypted handle ' + r.handle + '. Bots submitted their counter-bids; 4 of 4 sealed entries in, participation reveals nothing.');
-      log('potLog', '4 of 4 sealed entries submitted (live). Settle to reveal the public pot-full proof — and nothing else.');
+      log('potLog', '4 of 4 sealed entries submitted (live). Settle to reveal the public pot-full proof - and nothing else.');
     } else {
       log('flowLog', 'DEMO: sealed bid submitted. Peers see only handle ' + r.handle + ' (sample handle, not a ciphertext). 4 of 4 sealed entries in; participation reveals nothing. ' +
-        'Sample scenario (narrator view only): one member contributed short this round and their encrypted bond silently auto-covered the gap — peers see only PAID, pot stays full, nobody learns who had a rough month.');
-      log('potLog', '4 of 4 sealed entries submitted (demo). Settle to reveal the public pot-full proof — and nothing else.');
+        'Sample scenario (narrator view only): one member contributed short this round and their encrypted bond silently auto-covered the gap - peers see only PAID, pot stays full, nobody learns who had a rough month.');
+      log('potLog', '4 of 4 sealed entries submitted (demo). Settle to reveal the public pot-full proof - and nothing else.');
     }
     renderPeers(); render();
   } catch (err) { stepError('sealed bid', err); }
@@ -480,12 +480,12 @@ async function settle() {
     // Only roundSettled + potFull are revealed. No winner, ever.
     if (isLive()) {
       log('flowLog', 'LIVE: roundSettled = ' + r.roundSettled + ', potFull = ' + r.potFull + (r.settleTxHash ? ', settle tx ' + r.settleTxHash : '') + '. That is all anyone sees. Every claimable balance updated obliviously; whose jumped stays sealed. Decrypt your own payout to learn your outcome.');
-      log('potLog', 'ROUND SETTLED · POT FULL — LIVE potFull proof: pot filled = ' + r.potFull + (r.proofBytes ? ' (' + r.proofBytes + '-byte KMS proof)' : '') + (r.verifyTxHash ? ', anchored on-chain by verifyPotFull tx ' + r.verifyTxHash + '.' : r.potFullVerified ? ', already anchored on-chain.' : ', on-chain verify not anchored: ' + (r.verifyError || 'unknown') + '.') + ' Winner and amounts stay sealed.');
-      log('decryptLog', 'Round settled (live). Decrypt your own payout in Step 5 — only your balance, only for you.');
+      log('potLog', 'ROUND SETTLED · POT FULL - LIVE potFull proof: pot filled = ' + r.potFull + (r.proofBytes ? ' (' + r.proofBytes + '-byte KMS proof)' : '') + (r.verifyTxHash ? ', anchored on-chain by verifyPotFull tx ' + r.verifyTxHash + '.' : r.potFullVerified ? ', already anchored on-chain.' : ', on-chain verify not anchored: ' + (r.verifyError || 'unknown') + '.') + ' Winner and amounts stay sealed.');
+      log('decryptLog', 'Round settled (live). Decrypt your own payout in Step 5 - only your balance, only for you.');
     } else {
       log('flowLog', 'DEMO: roundSettled = ' + r.roundSettled + ', potFull = ' + r.potFull + '. That is all anyone sees. Every claimable balance updated obliviously; whose jumped stays sealed. Decrypt your own payout to learn your outcome.');
-      log('potLog', 'ROUND SETTLED · POT FULL — DEMO potFull proof: pot filled = true (sample). Live v2 proved relayer public decryption potFull=true and anchored it on-chain with FHE.checkSignatures (verifyPotFull tx 0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b). Winner and amounts stay sealed.');
-      log('decryptLog', 'Round settled (demo). Decrypt your own payout in Step 5 — only your balance, only for you.');
+      log('potLog', 'ROUND SETTLED · POT FULL - DEMO potFull proof: pot filled = true (sample). Live v2 proved relayer public decryption potFull=true and anchored it on-chain with FHE.checkSignatures (verifyPotFull tx 0x8e3aee1ae45eab4e5aed23c7dd107e332ef5fafc1f1c4f1d67b3eca64ebb763b). Winner and amounts stay sealed.');
+      log('decryptLog', 'Round settled (demo). Decrypt your own payout in Step 5 - only your balance, only for you.');
     }
     render();
   } catch (err) { stepError('settle', err); }
@@ -513,17 +513,17 @@ function resetDemo() {
     clearSavedLive();
     // Stay live: fresh client, no spend until Step 1 is clicked again.
     state.client = new window.AjoLiveClient.LiveBscAjoClient({ apiBase: CONFIG.apiBase, onStatus: (m) => log('flowLog', m) });
-    log('createStatus', 'Idle — ready for a new live circle. Step 1 deploys a fresh AjoShield through the factory and bonds the bots (spends bot tBNB).');
-    log('flowLog', 'Idle — live circle reset. Step 1 is clickable now; nothing is spent until you click it.');
-    log('potLog', 'Idle — no round settled yet in this live session. 0 of 4 sealed entries.');
+    log('createStatus', 'Idle - ready for a new live circle. Step 1 deploys a fresh AjoShield through the factory and bonds the bots (spends bot tBNB).');
+    log('flowLog', 'Idle - live circle reset. Step 1 is clickable now; nothing is spent until you click it.');
+    log('potLog', 'Idle - no round settled yet in this live session. 0 of 4 sealed entries.');
   } else {
     state.client = new DemoAjoClient(state.session);
-    log('createStatus', 'Idle — fresh circle [bot1, bot2, bot3, Guest Member #4], session #' + state.session + '. When live, the bot runner deploys a fresh AjoShield per judge so nobody inherits a used circle.');
-    log('flowLog', 'Idle — demo circle reset (session #' + state.session + '). Step 1 is clickable now, no wallet needed.');
-    log('potLog', 'Idle — no round settled yet in this demo session. 0 of 4 sealed entries.');
+    log('createStatus', 'Idle - fresh circle [bot1, bot2, bot3, Guest Member #4], session #' + state.session + '. When live, the bot runner deploys a fresh AjoShield per judge so nobody inherits a used circle.');
+    log('flowLog', 'Idle - demo circle reset (session #' + state.session + '). Step 1 is clickable now, no wallet needed.');
+    log('potLog', 'Idle - no round settled yet in this demo session. 0 of 4 sealed entries.');
   }
-  log('peekLog', 'Idle — no peek attempted yet. Pick a peer and try.');
-  log('decryptLog', 'Idle — settle a round first, then decrypt only your own balance.');
+  log('peekLog', 'Idle - no peek attempted yet. Pick a peer and try.');
+  log('decryptLog', 'Idle - settle a round first, then decrypt only your own balance.');
   renderPeers(); renderModeLabels(); render();
 }
 
@@ -565,17 +565,17 @@ async function setMode(mode) {
       $('modeLiveBtn').classList.add('is-on'); $('modeLiveBtn').setAttribute('aria-pressed','true');
       $('modeDemoBtn').classList.remove('is-on'); $('modeDemoBtn').setAttribute('aria-pressed','false');
       log('modeHint', resumed
-        ? 'Live connected — resumed saved circle ' + state.client.ajoAddress + ' at phase ' + state.phase + '. Do not create a new circle; continue at the highlighted step and approve MetaMask prompts.'
+        ? 'Live connected - resumed saved circle ' + state.client.ajoAddress + ' at phase ' + state.phase + '. Do not create a new circle; continue at the highlighted step and approve MetaMask prompts.'
         : 'Live connected. Step 1 deploys a fresh AjoShield for your wallet.');
       log('createStatus', resumed
         ? 'LIVE circle resumed: ' + state.client.ajoAddress + ' members [' + [saved.signerAddress, ...(state.client.botAddresses || [])].map(short).join(', ') + '], phase ' + state.phase + '.'
-        : 'Idle — live mode. Step 1 deploys a fresh AjoShield through the factory and bonds the three bots on chain 97.');
+        : 'Idle - live mode. Step 1 deploys a fresh AjoShield through the factory and bonds the three bots on chain 97.');
       log('flowLog', resumed
         ? 'LIVE: circle ' + state.client.ajoAddress + ' restored after reload. Click Connect wallet (member account), then continue at the highlighted step.'
-        : 'Idle — LIVE BSC Testnet connected. Step 1 creates your live circle; wallet prompts follow in Steps 2, 3 and 5.');
-      log('potLog', 'Idle — no round settled yet in this live session. 0 of 4 sealed entries.');
-      log('decryptLog', 'Idle — settle a live round first, then decrypt only your own balance.');
-      log('peekLog', 'Idle — create a live circle and submit bids first, then try decrypting a peer.');
+        : 'Idle - LIVE BSC Testnet connected. Step 1 creates your live circle; wallet prompts follow in Steps 2, 3 and 5.');
+      log('potLog', 'Idle - no round settled yet in this live session. 0 of 4 sealed entries.');
+      log('decryptLog', 'Idle - settle a live round first, then decrypt only your own balance.');
+      log('peekLog', 'Idle - create a live circle and submit bids first, then try decrypting a peer.');
       renderModeLabels(); renderPeers(); render();
     } catch (err) { log('modeHint','Could not enter live mode (' + (err && err.message ? err.message : err) + '). Staying in demo.'); }
     return;
@@ -652,13 +652,13 @@ function renderPeers() {
       : 'sealed bid handle (sample)<code>' + sampleHandle(n + '-session-' + state.session) + '</code>';
     return '<li><strong>' + who + '</strong> <span class="tag" data-testid="status-badge" data-badge>' + (paid ? 'PAID' : 'MEMBER') + '</span> ' + handleLine +
       '<button class="btn btn-ghost" type="button" data-peek="' + n + '" data-peek-index="' + i + '" data-testid="peek-peer-' + (i + 1) + '">Try decrypt</button>' +
-      '<p class="small" data-testid="peek-peer-' + (i + 1) + '-result">Idle — not attempted yet.</p></li>';
+      '<p class="small" data-testid="peek-peer-' + (i + 1) + '-result">Idle - not attempted yet.</p></li>';
   }).join('');
   document.querySelectorAll('[data-peek]').forEach((b) => {
     b.addEventListener('click', async () => {
       const result = b.parentElement.querySelector('[data-testid$="-result"]');
       if (!isLive()) {
-        const msg = 'ACL DENIED (demo of the real rule): ' + b.dataset.peek + "'s bid has no member ACL — not for you, not for an outsider, not even for " + b.dataset.peek + ' later. Losing bids stay sealed forever.';
+        const msg = 'ACL DENIED (demo of the real rule): ' + b.dataset.peek + "'s bid has no member ACL - not for you, not for an outsider, not even for " + b.dataset.peek + ' later. Losing bids stay sealed forever.';
         log('peekLog', msg); if (result) result.textContent = msg; return;
       }
       if (!state.client.ajoAddress || !paid) {
@@ -710,9 +710,9 @@ function wire() {
 
 function wireV21Panels() {
   const demos = {
-    'peer-bid': 'ACL DENIED (demo): bot1 raw slot-13 _roundBid handle has zero member ACL — peers and outsiders cannot decrypt losing bids.',
-    'own-bid': 'ACL DENIED (demo): even your own slot-13 _roundBid handle carries zero ACL — receipt-free coercion resistance prevents proving a bid.',
-    'peer-claimable': 'ACL DENIED (demo): bot1 claimableOf handle is private to bot1 only — winner stays sealed after settleRound().',
+    'peer-bid': 'ACL DENIED (demo): bot1 raw slot-13 _roundBid handle has zero member ACL - peers and outsiders cannot decrypt losing bids.',
+    'own-bid': 'ACL DENIED (demo): even your own slot-13 _roundBid handle carries zero ACL - receipt-free coercion resistance prevents proving a bid.',
+    'peer-claimable': 'ACL DENIED (demo): bot1 claimableOf handle is private to bot1 only - winner stays sealed after settleRound().',
     'verify-pot': 'ON-CHAIN VERIFIED (demo mirror of v2.1 live circle 0xE0ec…E8F0): potFullVerified[0]=true, outcome=true, isCanonicalCircle=true.',
   };
   document.querySelectorAll('[data-attack]').forEach((btn) => btn.addEventListener('click', async () => {
