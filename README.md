@@ -1,4 +1,6 @@
-# AjoShield
+# AjoShield — Confidential blind-bid savings circle where urgent need stays secret
+
+> **Get it early in secret, or wait and earn.**
 
 **A savings circle with encrypted bids for early cash, so urgent need stays secret.**
 
