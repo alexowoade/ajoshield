@@ -18,6 +18,7 @@ import { ZamaSDK, indexedDBStorage } from "@zama-fhe/sdk";
 import { bscTestnet } from "@zama-fhe/sdk/chains";
 import { createConfig } from "@zama-fhe/sdk/ethers";
 import { web } from "@zama-fhe/sdk/web";
+import { settleIntendedRound } from "./settle-guard";
 
 declare global { interface Window { ethereum?: unknown; __ajoEthereum?: unknown;
   __ajoEthereumLabel?: string; __ajoProviderIds?: WeakMap<object, number>;
@@ -135,6 +136,7 @@ const AJO_ABI = [
   "function potFullProof(uint256 round) external view returns (bytes32)",
   "function claimableOf(address m) external view returns (bytes32)",
   "function currentRound() external view returns (uint256)",
+  "function roundSettled(uint256 round) external view returns (bool)",
   "function submittedThisRound(address m) external view returns (bool)",
   "function submissionsThisRound() external view returns (uint256)",
   "function phase() external view returns (uint8)",
@@ -520,18 +522,36 @@ export class LiveBscAjoClient {
     await this.api(`/api/sessions/${this.ajoAddress}/bot-bids`, { round: this.currentRound });
     return { handle: enc.encryptedValues[0], entries: 4, sampleAutoCover: false, sample: false, recovered: false };
   }
+  /**
+   * Idempotent Step 4: pin the round this page means to settle and
+   * check public roundSettled(round) first (settle-guard.ts). A
+   * duplicate click / reload after the tx landed skips /settle and
+   * goes straight to the potFull proof and payout; it can never
+   * settle the next round. Only potFull is decrypted, never a bid
+   * or the winner.
+   */
   async settleRound() {
     const { sdk, provider } = await this.ensure();
     const round = this.currentRound;
-    const settled = await this.api(`/api/sessions/${this.ajoAddress}/settle`);
     const ajo = new Contract(this.ajoAddress, AJO_ABI, provider);
+    const read = async <T>(fn: () => Promise<T>): Promise<T | null> => {
+      try {
+        return await Promise.race([fn(), new Promise<null>((resolve) => setTimeout(() => resolve(null), 15000))]);
+      } catch { return null; }
+    };
+    const settled = await settleIntendedRound(round, {
+      readRoundSettled: (r) => read(async () => Boolean(await ajo.roundSettled(r))),
+      readCurrentRound: () => read(async () => Number(await ajo.currentRound())),
+      callSettle: (r) => this.api(`/api/sessions/${this.ajoAddress}/settle`, { round: r }),
+      onStatus: (m) => this.onStatus(m),
+    });
     const potHandle = (await ajo.potFullProof(round)) as string;
     const pub = await sdk.decryption.decryptPublicValues([potHandle as never]);
     const potFull = parseClearBool(clearValueFor(pub.clearValues as Record<string, unknown>, potHandle));
     // Settle already landed on-chain: advance the round BEFORE the
     // optional verify tx, so a verify failure can never desync us.
     this.currentRound = Number(await ajo.currentRound());
-    if (typeof settled?.roundDeadline === "string" && /^\d+$/.test(settled.roundDeadline))
+    if (typeof settled.roundDeadline === "string" && /^\d+$/.test(settled.roundDeadline))
       this.roundDeadline = BigInt(settled.roundDeadline);
     // v2: anchor the decryption on-chain. Idempotent (already-verified
     // sends no tx); a v1 deployment reverts the read and we say so.
@@ -561,9 +581,10 @@ export class LiveBscAjoClient {
       potFullVerified = potFullVerified === true ? true : null;
       this.onStatus(`LIVE: potFull=${potFull} decrypted; on-chain verify unavailable/failed: ${verifyError}`);
     }
-    return { roundSettled: true, potFull, potHandle,
+    return { roundSettled: true, potFull, potHandle, round,
+      alreadySettled: settled.alreadySettled, settleRecovered: settled.recovered,
       proofBytes: (pub.decryptionProof.length - 2) / 2,
-      settleTxHash: settled?.settleTxHash ?? null,
+      settleTxHash: settled.settleTxHash,
       potFullVerified, verifyTxHash, verifyError, sample: false };
   }
   /** On-chain deadlines/durations; nulls on a v1 deployment. */

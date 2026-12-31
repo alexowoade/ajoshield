@@ -31,6 +31,10 @@ export interface ServerDeps {
   balanceReader: { getBalance(a:string): Promise<bigint> };
   /** On-chain currentRound reader; bot-bids round must match it. */
   roundReader?: (ajoAddress:string)=>Promise<number>;
+  /** On-chain roundSettled(round) reader (public bool). With it, a
+   * /settle that names a round is idempotent: an already-settled
+   * round returns alreadySettled and sends no tx. */
+  roundSettledReader?: (ajoAddress:string,round:number)=>Promise<boolean>;
   tokenAddress: string; corsOrigin?: string; trustProxy?: boolean;
   minBotGasWei?: bigint; limiter?: SessionRateLimiter;
   /** Bot balance cache: fresh TTL, max stale served on RPC error,
@@ -50,6 +54,7 @@ export interface ServerDeps {
 }
 interface Stored { ajoAddress:string; judgeAddress:string; token:string;
   roundsSubmitted:Set<number>; inFlight:Set<string>; createdAt:number;
+  settleJob?:{jobId:string;round:number|null};
   botAddresses:[string,string,string]; contributionTarget:string; bondTarget:string; depositPerBot:string;
   roundDuration:string|null; bondDuration:string|null; bondDeadline:string|null; roundDeadline:string|null; }
 const MAX_BODY=4096;
@@ -217,19 +222,66 @@ export function createJudgeApiServer(deps:ServerDeps):Server&{warmBalances():Pro
         if(!stored){send(res,404,{error:"Unknown judge session"},cors);return;}
         if(!tokenOk(req,stored)){send(res,403,{error:"Missing or wrong x-session-token"},cors);return;}
         if(m[2]==="settle"){
-          if(stored.inFlight.has("settle")){send(res,409,{error:"settle already in flight"},cors);return;}
+          // settleRound() settles whatever round is CURRENT, then
+          // advances it. A repeated /settle (double click, reload,
+          // client timeout on a mined tx) must never settle the next
+          // round. The client names the round it means; the chain's
+          // public roundSettled(round) decides. No round = legacy.
+          const body=await readJson(req);
+          const hasRound=body.round!==undefined;
+          const round=hasRound?body.round:null;
+          if(hasRound&&(typeof round!=="number"||!Number.isInteger(round)||round<0||round>3)){
+            send(res,400,{error:"round must be an integer 0..3"},cors);return;}
+          const r=round as number|null;
+          const done=(extra:Record<string,unknown>)=>({ajoAddress:stored.ajoAddress,round:r,roundSettled:true,
+            bondDeadline:stored.bondDeadline,roundDeadline:stored.roundDeadline,...extra});
+          const isSettled=async()=>r!==null&&deps.roundSettledReader?await deps.roundSettledReader(stored.ajoAddress,r):false;
+          // Fast path: already settled on chain, answer now, no job, no
+          // tx. A read error falls through; the job re-checks.
+          if(!stored.inFlight.has("settle")){
+            let settledNow=false; try{settledNow=await isSettled();}catch{/* job re-checks */}
+            if(settledNow){send(res,200,done({alreadySettled:true,settleTxHash:null}),cors);return;}
+            if(r!==null&&deps.roundReader){
+              let onChain:number|null=null; try{onChain=await deps.roundReader(stored.ajoAddress);}catch{/* job re-checks */}
+              if(onChain!==null&&onChain!==r){send(res,409,{error:`round mismatch: on-chain currentRound=${onChain}`},cors);return;}
+            }
+          }
+          // Concurrent call: same round shares the running job. Check
+          // and set below have no await between them.
+          if(stored.inFlight.has("settle")){
+            const j=stored.settleJob;
+            if(j&&j.round===r){send(res,202,{status:"running",jobId:j.jobId,deduplicated:true},cors);return;}
+            send(res,409,{error:"settle already in flight for another round"},cors);return;
+          }
+          // Lock with no await between check and set, so concurrent
+          // calls cannot both pass; chain checks run inside the job.
           stored.inFlight.add("settle");
-          const jobId=startJob(stored.token,async()=>{try{const settled=await deps.runner.settleRound(stored.ajoAddress);
+          const jobId=startJob(stored.token,async()=>{try{
+            if(await isSettled())return done({alreadySettled:true,settleTxHash:null});
+            if(r!==null&&deps.roundReader){
+              const onChain=await deps.roundReader(stored.ajoAddress);
+              if(onChain!==r)throw new Error(`round mismatch: on-chain currentRound=${onChain}, settle asked for round ${r}`);
+            }
             // Post-deadline settle auto-fills on-chain; refresh the
             // next round's deadline for the UI. A read failure does not
             // un-settle the round: report nulls, keep roundSettled true.
-            if(deps.deadlineReader){try{const d=await deps.deadlineReader(stored.ajoAddress);
+            const refresh=async()=>{if(deps.deadlineReader){try{const d=await deps.deadlineReader(stored.ajoAddress);
               stored.bondDeadline=d.bondDeadline?.toString()??stored.bondDeadline;
-              stored.roundDeadline=d.roundDeadline?.toString()??stored.roundDeadline;}catch{/* keep prior */}}
-            return{ajoAddress:stored.ajoAddress,roundSettled:true,
-              settleTxHash:(settled as {txHash?:string}|undefined)?.txHash??null,
-              bondDeadline:stored.bondDeadline,roundDeadline:stored.roundDeadline};}
-          finally{stored.inFlight.delete("settle");}});
+              stored.roundDeadline=d.roundDeadline?.toString()??stored.roundDeadline;}catch{/* keep prior */}}};
+            let settled:unknown;
+            try{settled=await deps.runner.settleRound(stored.ajoAddress);}
+            catch(e){
+              // Tx may have landed even though the send/wait failed
+              // (RPC timeout). Chain truth wins; never resend.
+              let landed=false; try{landed=await isSettled();}catch{/* report original error */}
+              if(!landed)throw e;
+              await refresh();
+              return done({alreadySettled:false,recovered:true,settleTxHash:null});
+            }
+            await refresh();
+            return done({alreadySettled:false,settleTxHash:(settled as {txHash?:string}|undefined)?.txHash??null});}
+          finally{stored.inFlight.delete("settle");stored.settleJob=undefined;}});
+          stored.settleJob={jobId,round:r};
           send(res,202,{status:"running",jobId},cors);return;
         }
         const body=await readJson(req);
@@ -294,6 +346,7 @@ async function startServer():Promise<void>{
   const balanceReader=createBalanceReader([rpcUrl,...resolveRpcUrls().filter(u=>u!==rpcUrl)]);
   const server=createJudgeApiServer({runner,balanceReader,tokenAddress,
     roundReader:async(a)=>Number(await new Contract(a,artifacts.ajoAbi,provider).currentRound()),
+    roundSettledReader:async(a,round)=>Boolean(await new Contract(a,artifacts.ajoAbi,provider).roundSettled(BigInt(round))),
     sessionDurations:durations,deadlineReader,
     prewarmStatus:()=>runner.depositPrewarmer?.status()??[],
     corsOrigin:process.env.CORS_ORIGIN??"*",trustProxy:process.env.TRUST_PROXY==="true"});
