@@ -514,7 +514,7 @@ async function settle() {
     state.phase = 'settled'; persistLive();
     // Only roundSettled + potFull are revealed. No winner, ever.
     if (isLive()) {
-      log('flowLog', 'LIVE: roundSettled = ' + r.roundSettled + ', potFull = ' + r.potFull + (r.settleTxHash ? ', settle tx ' + r.settleTxHash : '') + '. That is all anyone sees. Every claimable balance updated obliviously; whose jumped stays sealed. Decrypt your own payout to learn your outcome.');
+      log('flowLog', 'LIVE: roundSettled = ' + r.roundSettled + ', potFull = ' + r.potFull + (r.settleTxHash ? ', settle tx ' + r.settleTxHash : '') + (r.alreadySettled ? ' (round ' + r.round + ' was already settled on chain; no duplicate settle tx)' : '') + '. That is all anyone sees. Every claimable balance updated obliviously; whose jumped stays sealed. Decrypt your own payout to learn your outcome.');
       log('potLog', 'ROUND SETTLED · POT FULL - LIVE potFull proof: pot filled = ' + r.potFull + (r.proofBytes ? ' (' + r.proofBytes + '-byte KMS proof)' : '') + (r.verifyTxHash ? ', anchored on-chain by verifyPotFull tx ' + r.verifyTxHash + '.' : r.potFullVerified ? ', already anchored on-chain.' : ', on-chain verify not anchored: ' + (r.verifyError || 'unknown') + '.') + ' Winner and amounts stay sealed.');
       log('decryptLog', 'Round settled (live). Decrypt your own payout in Step 5 via 0-gas EIP-712 permit - only your balance, only for you.');
     } else {

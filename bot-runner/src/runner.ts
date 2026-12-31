@@ -59,10 +59,13 @@ import {
   ZamaFheSdkAdapter,
   assertAddress,
   assertUint64,
+  type EncryptedUint64Input,
   type FheEncryptAdapter,
 } from "./fheAdapter.js";
 import { loadBotKeystores } from "./keystore.js";
 import { createBscProvider, pickRpcUrl, resolveRpcUrls } from "./rpc.js";
+import { timeStage, type StageTimingSink } from "./timing.js";
+import { DepositPrewarmer, isRevertError, type PrewarmOptions } from "./prewarm.js";
 
 export const BSC_TESTNET_CHAIN_ID = 97n;
 export { DEFAULT_RPC_URL } from "./rpc.js";
@@ -132,6 +135,14 @@ export const GAS_LIMITS = {
  * (e.g. 120s) are for explicitly testing auto-fill/expireBonding via
  * AJO_ROUND_DURATION_SEC / AJO_BOND_DURATION_SEC, never the default.
  */
+/** Judge-session defaults; the prewarmer pre-mints this deposit. */
+export const DEFAULT_CONTRIBUTION_TARGET = 100n;
+export const DEFAULT_BOND_TARGET = 50n;
+/** Bond plus a full 4-round cycle of contributions. */
+export const DEFAULT_DEPOSIT_PER_BOT = DEFAULT_BOND_TARGET + DEFAULT_CONTRIBUTION_TARGET * 4n;
+/** Prepared bid encryptions kept per circle at most this long. */
+export const DEFAULT_PREPARED_BID_MAX_AGE_MS = 15 * 60_000;
+const MAX_PREPARED_BID_CIRCLES = 64;
 export const DEFAULT_ROUND_DURATION_SEC = 86_400n; // 24h
 export const DEFAULT_BOND_DURATION_SEC = 86_400n; // 24h
 const MAX_DURATION_SEC = 365n * 86_400n;
@@ -653,6 +664,11 @@ export interface AjoBotRunnerOptions {
     relayerAddress: string,
     members: readonly string[],
   ) => Promise<{ round: bigint; nonces: readonly bigint[] }>;
+  /**
+   * Optional per-stage timing sink (server.ts passes consoleTimingSink).
+   * Receives stage names, public addresses and durations only.
+   */
+  timingSink?: StageTimingSink;
 }
 
 export class AjoBotRunner {
@@ -673,7 +689,15 @@ export class AjoBotRunner {
   private readonly relayerAddress?: string;
   private readonly chainId: bigint;
   private readonly relayerStateReader?: AjoBotRunnerOptions["relayerStateReader"];
+  private readonly timingSink?: StageTimingSink;
   private sessionStarts: number[] = [];
+  private prewarmer: DepositPrewarmer | null = null;
+  /** Bid encryptions started at session create, keyed by lowercased circle. */
+  private preparedBids = new Map<
+    string,
+    { bids: readonly bigint[]; startedAt: number; encs: Promise<EncryptedUint64Input>[] }
+  >();
+  private preparedBidMaxAgeMs = DEFAULT_PREPARED_BID_MAX_AGE_MS;
 
   private ov(nonce: number, gasLimit: bigint): TxOverrides {
     return { nonce, ...this.gas, gasLimit };
@@ -709,6 +733,7 @@ export class AjoBotRunner {
       : undefined;
     this.chainId = options.chainId ?? 97n;
     this.relayerStateReader = options.relayerStateReader;
+    this.timingSink = options.timingSink;
     this.factoryAddress = options.factoryAddress
       ? assertAddress(options.factoryAddress, "factoryAddress")
       : undefined;
@@ -739,13 +764,19 @@ export class AjoBotRunner {
     /** v2 durations (seconds); default 24h each, see DEFAULT_*_SEC. */
     roundDuration?: bigint;
     bondDuration?: bigint;
+    /**
+     * Bot bids to pre-encrypt for this circle once the bots have
+     * bonded, so the judge's bonding time covers the encrypt cost.
+     * Used by botSubmitRoundFromDeposit only if it gets the same bids.
+     */
+    prepareBids?: readonly [bigint, bigint, bigint];
   }): Promise<JudgeSession> {
     const judgeAddress = assertAddress(params.judgeAddress, "judgeAddress");
     if (this.botAddresses.some((a) => a.toLowerCase() === judgeAddress.toLowerCase())) {
       throw new Error("judgeAddress must not be one of the bot addresses");
     }
-    const contributionTarget = params.contributionTarget ?? 100n;
-    const bondTarget = params.bondTarget ?? 50n;
+    const contributionTarget = params.contributionTarget ?? DEFAULT_CONTRIBUTION_TARGET;
+    const bondTarget = params.bondTarget ?? DEFAULT_BOND_TARGET;
     assertUint64(contributionTarget, "contributionTarget");
     assertUint64(bondTarget, "bondTarget");
     if (contributionTarget === 0n || bondTarget === 0n) {
@@ -767,7 +798,124 @@ export class AjoBotRunner {
           "use the direct postBond/submit path for ledger-only smoke tests",
       );
     }
+    if (params.prepareBids) {
+      if (params.prepareBids.length !== 3) throw new Error("prepareBids must have 3 bids");
+      params.prepareBids.forEach((b, i) => assertUint64(b, `prepareBids[${i}]`));
+    }
+    // Rate cap first: a refused session must not consume prewarm slots.
     this.checkSessionRateCap();
+    const t0 = performance.now();
+    try {
+      const session = await this.deployAndBond({
+        judgeAddress, contributionTarget, bondTarget, depositPerBot, roundDuration, bondDuration,
+      });
+      this.reportStage("session", "session_total", session.ajoAddress, performance.now() - t0);
+      // Judge bonds next (Step 2, wallet prompts); encrypt the bot bids
+      // now so Step 3 only waits for the submit txs.
+      if (params.prepareBids) this.prepareBotBids(session.ajoAddress, params.prepareBids);
+      return session;
+    } catch (err) {
+      this.reportStage("session", "session_total", undefined, performance.now() - t0, false);
+      throw err;
+    } finally {
+      // Refill claimed prewarm slots after this session's own txs, so
+      // refill mints never queue ahead of them.
+      this.prewarmer?.kick();
+    }
+  }
+
+  /**
+   * Start background pre-warm (pre-mint + pre-encrypt each bot's
+   * deposit for the default session amount). Idempotent. Sessions with
+   * a non-default deposit, or arriving before a slot is ready, use the
+   * normal inline mint + encrypt path.
+   */
+  startDepositPrewarm(
+    options: PrewarmOptions & { amount?: bigint; log?: (msg: string) => void } = {},
+  ): DepositPrewarmer {
+    if (this.tokenAddress === ZeroAddress) throw new Error("deposit prewarm needs a token address");
+    if (this.prewarmer) return this.prewarmer;
+    const amount = options.amount ?? DEFAULT_DEPOSIT_PER_BOT;
+    assertUint64(amount, "prewarm amount");
+    this.preparedBidMaxAgeMs = options.maxAgeMs ?? DEFAULT_PREPARED_BID_MAX_AGE_MS;
+    this.prewarmer = new DepositPrewarmer(
+      {
+        bots: this.bots,
+        tokenAddress: this.tokenAddress,
+        amount,
+        fhe: this.fhe,
+        timingSink: this.timingSink,
+        now: this.now,
+        log: options.log,
+        mint: (bot, value) =>
+          bot.enqueue("prewarm faucetMint", async (signer, nonce) => {
+            const token = this.connector.connectToken(this.tokenAddress, signer);
+            return token.faucetMint(bot.address, value, this.ov(nonce, GAS_LIMITS.faucetMint));
+          }),
+      },
+      options,
+    );
+    this.prewarmer.start();
+    return this.prewarmer;
+  }
+
+  stopDepositPrewarm(): void {
+    this.prewarmer?.stop();
+    this.prewarmer = null;
+  }
+
+  get depositPrewarmer(): DepositPrewarmer | null {
+    return this.prewarmer;
+  }
+
+  /**
+   * Begin encrypting the 3 bot bids bound to (circle, bot). Nothing is
+   * sent; the ciphertexts wait in memory until botSubmitRoundFromDeposit
+   * claims them (single use) or they age out. Never logged.
+   */
+  prepareBotBids(ajoAddress: string, bids: readonly [bigint, bigint, bigint]): void {
+    const ajo = assertAddress(ajoAddress, "ajoAddress");
+    bids.forEach((b, i) => assertUint64(b, `bids[${i}]`));
+    const nowMs = this.now();
+    for (const [k, v] of this.preparedBids) {
+      if (nowMs - v.startedAt >= this.preparedBidMaxAgeMs) this.preparedBids.delete(k);
+    }
+    while (this.preparedBids.size >= MAX_PREPARED_BID_CIRCLES) {
+      this.preparedBids.delete(this.preparedBids.keys().next().value as string);
+    }
+    const encs = this.bots.map((bot, i) => {
+      const p = timeStage(this.timingSink, "bids", `prep_bid_bot${i + 1}_encrypt`, ajo, () =>
+        this.fhe.encryptUint64({ contractAddress: ajo, userAddress: bot.address, value: bids[i] }),
+      );
+      p.catch(() => {}); // a failed prep falls back to a fresh encrypt at submit
+      return p;
+    });
+    this.preparedBids.set(ajo.toLowerCase(), { bids: [...bids], startedAt: nowMs, encs });
+  }
+
+  /** Claim prepared bid encryptions for this circle if they match and are fresh. */
+  private takePreparedBids(ajo: string, bids: readonly bigint[]): Promise<EncryptedUint64Input>[] | null {
+    const key = ajo.toLowerCase();
+    const entry = this.preparedBids.get(key);
+    if (!entry) return null;
+    this.preparedBids.delete(key); // single use, matched or not
+    const same = entry.bids.length === bids.length && entry.bids.every((b, i) => b === bids[i]);
+    if (!same || this.now() - entry.startedAt >= this.preparedBidMaxAgeMs) return null;
+    return entry.encs;
+  }
+
+  /** Timed body of createJudgeSession (inputs already validated). */
+  private async deployAndBond(p: {
+    judgeAddress: string;
+    contributionTarget: bigint;
+    bondTarget: bigint;
+    depositPerBot: bigint;
+    roundDuration: bigint;
+    bondDuration: bigint;
+  }): Promise<JudgeSession> {
+    const { judgeAddress, contributionTarget, bondTarget, depositPerBot, roundDuration, bondDuration } = p;
+    const t = <T>(stage: string, ajo: string | undefined, fn: () => Promise<T>) =>
+      timeStage(this.timingSink, "session", stage, ajo, fn);
 
     // 1+2. Fresh circle per judge, sent through bot1's queue so its
     //    nonce stays serialized. Either direct deploy + createCircle,
@@ -786,6 +934,7 @@ export class AjoBotRunner {
         bondDuration,
       },
     );
+    const deployT0 = performance.now();
     let ajoAddress = "";
     if (this.factoryAddress) {
       if (!this.connector.createCircleViaFactory) {
@@ -818,6 +967,10 @@ export class AjoBotRunner {
       });
     }
     ajoAddress = assertAddress(ajoAddress, "circle AjoShield address");
+    // deploy_circle is reported here, not via timeStage, so the line
+    // carries the new circle address. A failed deploy shows up as
+    // session_total FAILED.
+    this.reportStage("session", "deploy_circle", ajoAddress, performance.now() - deployT0);
 
     // Deadlines for the session response. A read failure must not strand
     // a created circle before the bots bond: warn and continue.
@@ -834,27 +987,65 @@ export class AjoBotRunner {
 
     // 3. Bots bond in parallel; each bot's own steps stay ordered by
     //    its queue. Encryption binds to (token, bot) for the deposit.
+    //    Each bot reports bond_botN (its whole chain) plus sub-stages;
+    //    encrypt overlaps the faucet tx, so its seconds are its own.
+    //    A prewarm slot (confirmed mint, maybe a ready encryption)
+    //    skips the faucet tx and, if ready, the encrypt wait.
     await allOrThrow(
-      this.bots.map(async (bot) => {
-        const encP=this.fhe.encryptUint64({contractAddress:this.tokenAddress,userAddress:bot.address,value:depositPerBot});
-        await bot.enqueue("faucetMint", async (signer, nonce) => {
-          const token = this.connector.connectToken(this.tokenAddress, signer);
-          return token.faucetMint(bot.address, depositPerBot, this.ov(nonce, GAS_LIMITS.faucetMint));
-        });
-        const encDeposit = await encP;
-        await bot.enqueue("confidentialTransferAndCall deposit", async (signer, nonce) => {
-          const token = this.connector.connectToken(this.tokenAddress, signer);
-          return token.confidentialTransferAndCall(
-            ajoAddress,
-            encDeposit.handle,
-            encDeposit.inputProof,
-            "0x",
-            this.ov(nonce, GAS_LIMITS.confidentialTransferAndCall),
+      this.bots.map((bot, i) => {
+        const b = `bond_bot${i + 1}`;
+        return t(b, ajoAddress, async () => {
+          const freshEncrypt = () =>
+            this.fhe.encryptUint64({ contractAddress: this.tokenAddress, userAddress: bot.address, value: depositPerBot });
+          const slot = this.prewarmer?.take(i, depositPerBot) ?? null;
+          if (slot) this.reportStage("session", `${b}_prewarm_hit${slot.encrypted ? "" : "_mint_only"}`, ajoAddress, 0);
+          const prepared = slot?.encrypted ?? null;
+          const encP = t(`${b}_encrypt_deposit`, ajoAddress, () =>
+            prepared ? prepared.catch(() => freshEncrypt()) : freshEncrypt(),
           );
-        });
-        await bot.enqueue("postBondFromDeposit", async (signer, nonce) => {
-          const ajo = this.connector.connectAjo(ajoAddress, signer);
-          return ajo.postBondFromDeposit(this.ov(nonce, GAS_LIMITS.postBondFromDeposit));
+          // Awaited after the faucet; this only stops an unhandled
+          // rejection if encrypt fails while the faucet tx is pending.
+          encP.catch(() => {});
+          if (!slot) {
+            await t(`${b}_faucet`, ajoAddress, () =>
+              bot.enqueue("faucetMint", async (signer, nonce) => {
+                const token = this.connector.connectToken(this.tokenAddress, signer);
+                return token.faucetMint(bot.address, depositPerBot, this.ov(nonce, GAS_LIMITS.faucetMint));
+              }),
+            );
+          }
+          const sendDeposit = (enc: EncryptedUint64Input) =>
+            bot.enqueue("confidentialTransferAndCall deposit", async (signer, nonce) => {
+              const token = this.connector.connectToken(this.tokenAddress, signer);
+              return token.confidentialTransferAndCall(
+                ajoAddress,
+                enc.handle,
+                enc.inputProof,
+                "0x",
+                this.ov(nonce, GAS_LIMITS.confidentialTransferAndCall),
+              );
+            });
+          const encDeposit = await encP;
+          await t(`${b}_deposit`, ajoAddress, async () => {
+            try {
+              await sendDeposit(encDeposit);
+            } catch (err) {
+              // A prepared proof can go invalid if Zama rotates its
+              // coprocessor signers. A revert changed nothing on chain
+              // (minted balance intact), so one retry with a fresh
+              // encryption is safe. Timeouts are never retried: the
+              // tx may have landed.
+              if (!prepared || !isRevertError(err)) throw err;
+              console.warn(`[prewarm] ${b} deposit with prepared proof reverted; retrying once with a fresh encryption`);
+              await t(`${b}_deposit_retry`, ajoAddress, async () => sendDeposit(await freshEncrypt()));
+            }
+          });
+          await t(`${b}_post_bond`, ajoAddress, () =>
+            bot.enqueue("postBondFromDeposit", async (signer, nonce) => {
+              const ajo = this.connector.connectAjo(ajoAddress, signer);
+              return ajo.postBondFromDeposit(this.ov(nonce, GAS_LIMITS.postBondFromDeposit));
+            }),
+          );
         });
       }),
     );
@@ -879,19 +1070,44 @@ export class AjoBotRunner {
    */
   async botSubmitRoundFromDeposit(ajoAddress: string, bids: readonly [bigint, bigint, bigint]) {
     const ajo = assertAddress(ajoAddress, "ajoAddress");
-    await allOrThrow(
-      this.bots.map(async (bot, i) => {
-        assertUint64(bids[i], `bids[${i}]`);
-        const encBid = await this.fhe.encryptUint64({
-          contractAddress: ajo,
-          userAddress: bot.address,
-          value: bids[i],
-        });
-        await bot.enqueue("submitFromDeposit", async (signer, nonce) => {
-          const contract = this.connector.connectAjo(ajo, signer);
-          return contract.submitFromDeposit(encBid.handle, encBid.inputProof, this.ov(nonce, GAS_LIMITS.submitFromDeposit));
-        });
-      }),
+    for (let i = 0; i < 3; i++) assertUint64(bids[i], `bids[${i}]`);
+    // Bid values never reach the timing sink: stage names + seconds only.
+    const t = <T>(stage: string, fn: () => Promise<T>) => timeStage(this.timingSink, "bids", stage, ajo, fn);
+    const prepared = this.takePreparedBids(ajo, bids);
+    if (prepared) this.reportStage("bids", "bids_prepared_hit", ajo, 0);
+    await t("bids_total", () =>
+      allOrThrow(
+        this.bots.map((bot, i) =>
+          t(`bid_bot${i + 1}`, async () => {
+            const freshEncrypt = () =>
+              this.fhe.encryptUint64({
+                contractAddress: ajo,
+                userAddress: bot.address,
+                value: bids[i],
+              });
+            const encBid = await t(`bid_bot${i + 1}_encrypt`, () =>
+              prepared ? prepared[i].catch(() => freshEncrypt()) : freshEncrypt(),
+            );
+            const send = (enc: EncryptedUint64Input) =>
+              bot.enqueue("submitFromDeposit", async (signer, nonce) => {
+                const contract = this.connector.connectAjo(ajo, signer);
+                return contract.submitFromDeposit(enc.handle, enc.inputProof, this.ov(nonce, GAS_LIMITS.submitFromDeposit));
+              });
+            await t(`bid_bot${i + 1}_submit`, async () => {
+              try {
+                await send(encBid);
+              } catch (err) {
+                // Same rule as deposits: retry a reverted prepared proof
+                // once, fresh. The contract's AlreadySubmitted guard
+                // also blocks any double submit.
+                if (!prepared || !isRevertError(err)) throw err;
+                console.warn(`[prewarm] bot${i + 1} bid with prepared proof reverted; retrying once with a fresh encryption`);
+                await t(`bid_bot${i + 1}_submit_retry`, async () => send(await freshEncrypt()));
+              }
+            });
+          }),
+        ),
+      ),
     );
   }
 
@@ -903,11 +1119,20 @@ export class AjoBotRunner {
    */
   async settleRound(ajoAddress: string): Promise<{ txHash: string }> {
     const ajo = assertAddress(ajoAddress, "ajoAddress");
+    const t = <T>(stage: string, fn: () => Promise<T>) => timeStage(this.timingSink, "settle", stage, ajo, fn);
+    return t("settle_total", () => this.settleRoundTimed(ajo, t));
+  }
+
+  private async settleRoundTimed(
+    ajo: string,
+    t: <T>(stage: string, fn: () => Promise<T>) => Promise<T>,
+  ): Promise<{ txHash: string }> {
     // HCU guard: contract in-tx auto-fills at most 3 missing members
     // (MAX_SETTLE_AUTO_FILLS); pre-fill the excess one tx each after
     // the deadline so settle cannot revert TooManyAutoFills.
-    if (this.missingMembersReader) {
-      const { missing, roundDeadline } = await this.missingMembersReader(ajo);
+    const reader = this.missingMembersReader;
+    if (reader) {
+      const { missing, roundDeadline } = await t("settle_read_missing", () => reader(ajo));
       const pastDeadline =
         roundDeadline !== undefined && BigInt(Math.floor(this.now() / 1000)) >= roundDeadline;
       if (pastDeadline && missing.length > 3) {
@@ -917,13 +1142,24 @@ export class AjoBotRunner {
       }
     }
     let txHash = "";
-    await this.bots[0].enqueue("settleRound", async (signer, nonce) => {
-      const contract = this.connector.connectAjo(ajo, signer);
-      const tx = await contract.settleRound(this.ov(nonce, GAS_LIMITS.settleRound));
-      txHash = tx.hash;
-      return tx;
-    });
+    await t("settle_tx", () =>
+      this.bots[0].enqueue("settleRound", async (signer, nonce) => {
+        const contract = this.connector.connectAjo(ajo, signer);
+        const tx = await contract.settleRound(this.ov(nonce, GAS_LIMITS.settleRound));
+        txHash = tx.hash;
+        return tx;
+      }),
+    );
     return { txHash };
+  }
+
+  private reportStage(flow: string, stage: string, ajoAddress: string | undefined, ms: number, ok = true): void {
+    if (!this.timingSink) return;
+    try {
+      this.timingSink({ flow, stage, ...(ajoAddress ? { ajoAddress } : {}), ms, ok });
+    } catch {
+      /* timing must never fail a judge session */
+    }
   }
 
   private requireV2(fn: string): void {
