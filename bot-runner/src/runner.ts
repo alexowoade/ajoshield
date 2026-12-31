@@ -63,6 +63,7 @@ import {
 } from "./fheAdapter.js";
 import { loadBotKeystores } from "./keystore.js";
 import { createBscProvider, pickRpcUrl, resolveRpcUrls } from "./rpc.js";
+import { timeStage, type StageTimingSink } from "./timing.js";
 
 export const BSC_TESTNET_CHAIN_ID = 97n;
 export { DEFAULT_RPC_URL } from "./rpc.js";
@@ -653,6 +654,11 @@ export interface AjoBotRunnerOptions {
     relayerAddress: string,
     members: readonly string[],
   ) => Promise<{ round: bigint; nonces: readonly bigint[] }>;
+  /**
+   * Optional per-stage timing sink (server.ts passes consoleTimingSink).
+   * Receives stage names, public addresses and durations only.
+   */
+  timingSink?: StageTimingSink;
 }
 
 export class AjoBotRunner {
@@ -673,6 +679,7 @@ export class AjoBotRunner {
   private readonly relayerAddress?: string;
   private readonly chainId: bigint;
   private readonly relayerStateReader?: AjoBotRunnerOptions["relayerStateReader"];
+  private readonly timingSink?: StageTimingSink;
   private sessionStarts: number[] = [];
 
   private ov(nonce: number, gasLimit: bigint): TxOverrides {
@@ -709,6 +716,7 @@ export class AjoBotRunner {
       : undefined;
     this.chainId = options.chainId ?? 97n;
     this.relayerStateReader = options.relayerStateReader;
+    this.timingSink = options.timingSink;
     this.factoryAddress = options.factoryAddress
       ? assertAddress(options.factoryAddress, "factoryAddress")
       : undefined;
@@ -768,6 +776,31 @@ export class AjoBotRunner {
       );
     }
     this.checkSessionRateCap();
+    const t0 = performance.now();
+    try {
+      const session = await this.deployAndBond({
+        judgeAddress, contributionTarget, bondTarget, depositPerBot, roundDuration, bondDuration,
+      });
+      this.reportStage("session", "session_total", session.ajoAddress, performance.now() - t0);
+      return session;
+    } catch (err) {
+      this.reportStage("session", "session_total", undefined, performance.now() - t0, false);
+      throw err;
+    }
+  }
+
+  /** Timed body of createJudgeSession (inputs already validated). */
+  private async deployAndBond(p: {
+    judgeAddress: string;
+    contributionTarget: bigint;
+    bondTarget: bigint;
+    depositPerBot: bigint;
+    roundDuration: bigint;
+    bondDuration: bigint;
+  }): Promise<JudgeSession> {
+    const { judgeAddress, contributionTarget, bondTarget, depositPerBot, roundDuration, bondDuration } = p;
+    const t = <T>(stage: string, ajo: string | undefined, fn: () => Promise<T>) =>
+      timeStage(this.timingSink, "session", stage, ajo, fn);
 
     // 1+2. Fresh circle per judge, sent through bot1's queue so its
     //    nonce stays serialized. Either direct deploy + createCircle,
@@ -786,6 +819,7 @@ export class AjoBotRunner {
         bondDuration,
       },
     );
+    const deployT0 = performance.now();
     let ajoAddress = "";
     if (this.factoryAddress) {
       if (!this.connector.createCircleViaFactory) {
@@ -818,6 +852,10 @@ export class AjoBotRunner {
       });
     }
     ajoAddress = assertAddress(ajoAddress, "circle AjoShield address");
+    // deploy_circle is reported here, not via timeStage, so the line
+    // carries the new circle address. A failed deploy shows up as
+    // session_total FAILED.
+    this.reportStage("session", "deploy_circle", ajoAddress, performance.now() - deployT0);
 
     // Deadlines for the session response. A read failure must not strand
     // a created circle before the bots bond: warn and continue.
@@ -834,27 +872,43 @@ export class AjoBotRunner {
 
     // 3. Bots bond in parallel; each bot's own steps stay ordered by
     //    its queue. Encryption binds to (token, bot) for the deposit.
+    //    Each bot reports bond_botN (its whole chain) plus sub-stages;
+    //    encrypt overlaps the faucet tx, so its seconds are its own.
     await allOrThrow(
-      this.bots.map(async (bot) => {
-        const encP=this.fhe.encryptUint64({contractAddress:this.tokenAddress,userAddress:bot.address,value:depositPerBot});
-        await bot.enqueue("faucetMint", async (signer, nonce) => {
-          const token = this.connector.connectToken(this.tokenAddress, signer);
-          return token.faucetMint(bot.address, depositPerBot, this.ov(nonce, GAS_LIMITS.faucetMint));
-        });
-        const encDeposit = await encP;
-        await bot.enqueue("confidentialTransferAndCall deposit", async (signer, nonce) => {
-          const token = this.connector.connectToken(this.tokenAddress, signer);
-          return token.confidentialTransferAndCall(
-            ajoAddress,
-            encDeposit.handle,
-            encDeposit.inputProof,
-            "0x",
-            this.ov(nonce, GAS_LIMITS.confidentialTransferAndCall),
+      this.bots.map((bot, i) => {
+        const b = `bond_bot${i + 1}`;
+        return t(b, ajoAddress, async () => {
+          const encP = t(`${b}_encrypt_deposit`, ajoAddress, () =>
+            this.fhe.encryptUint64({ contractAddress: this.tokenAddress, userAddress: bot.address, value: depositPerBot }),
           );
-        });
-        await bot.enqueue("postBondFromDeposit", async (signer, nonce) => {
-          const ajo = this.connector.connectAjo(ajoAddress, signer);
-          return ajo.postBondFromDeposit(this.ov(nonce, GAS_LIMITS.postBondFromDeposit));
+          // Awaited after the faucet; this only stops an unhandled
+          // rejection if encrypt fails while the faucet tx is pending.
+          encP.catch(() => {});
+          await t(`${b}_faucet`, ajoAddress, () =>
+            bot.enqueue("faucetMint", async (signer, nonce) => {
+              const token = this.connector.connectToken(this.tokenAddress, signer);
+              return token.faucetMint(bot.address, depositPerBot, this.ov(nonce, GAS_LIMITS.faucetMint));
+            }),
+          );
+          const encDeposit = await encP;
+          await t(`${b}_deposit`, ajoAddress, () =>
+            bot.enqueue("confidentialTransferAndCall deposit", async (signer, nonce) => {
+              const token = this.connector.connectToken(this.tokenAddress, signer);
+              return token.confidentialTransferAndCall(
+                ajoAddress,
+                encDeposit.handle,
+                encDeposit.inputProof,
+                "0x",
+                this.ov(nonce, GAS_LIMITS.confidentialTransferAndCall),
+              );
+            }),
+          );
+          await t(`${b}_post_bond`, ajoAddress, () =>
+            bot.enqueue("postBondFromDeposit", async (signer, nonce) => {
+              const ajo = this.connector.connectAjo(ajoAddress, signer);
+              return ajo.postBondFromDeposit(this.ov(nonce, GAS_LIMITS.postBondFromDeposit));
+            }),
+          );
         });
       }),
     );
@@ -879,19 +933,29 @@ export class AjoBotRunner {
    */
   async botSubmitRoundFromDeposit(ajoAddress: string, bids: readonly [bigint, bigint, bigint]) {
     const ajo = assertAddress(ajoAddress, "ajoAddress");
-    await allOrThrow(
-      this.bots.map(async (bot, i) => {
-        assertUint64(bids[i], `bids[${i}]`);
-        const encBid = await this.fhe.encryptUint64({
-          contractAddress: ajo,
-          userAddress: bot.address,
-          value: bids[i],
-        });
-        await bot.enqueue("submitFromDeposit", async (signer, nonce) => {
-          const contract = this.connector.connectAjo(ajo, signer);
-          return contract.submitFromDeposit(encBid.handle, encBid.inputProof, this.ov(nonce, GAS_LIMITS.submitFromDeposit));
-        });
-      }),
+    // Bid values never reach the timing sink: stage names + seconds only.
+    const t = <T>(stage: string, fn: () => Promise<T>) => timeStage(this.timingSink, "bids", stage, ajo, fn);
+    await t("bids_total", () =>
+      allOrThrow(
+        this.bots.map((bot, i) =>
+          t(`bid_bot${i + 1}`, async () => {
+            assertUint64(bids[i], `bids[${i}]`);
+            const encBid = await t(`bid_bot${i + 1}_encrypt`, () =>
+              this.fhe.encryptUint64({
+                contractAddress: ajo,
+                userAddress: bot.address,
+                value: bids[i],
+              }),
+            );
+            await t(`bid_bot${i + 1}_submit`, () =>
+              bot.enqueue("submitFromDeposit", async (signer, nonce) => {
+                const contract = this.connector.connectAjo(ajo, signer);
+                return contract.submitFromDeposit(encBid.handle, encBid.inputProof, this.ov(nonce, GAS_LIMITS.submitFromDeposit));
+              }),
+            );
+          }),
+        ),
+      ),
     );
   }
 
@@ -903,11 +967,20 @@ export class AjoBotRunner {
    */
   async settleRound(ajoAddress: string): Promise<{ txHash: string }> {
     const ajo = assertAddress(ajoAddress, "ajoAddress");
+    const t = <T>(stage: string, fn: () => Promise<T>) => timeStage(this.timingSink, "settle", stage, ajo, fn);
+    return t("settle_total", () => this.settleRoundTimed(ajo, t));
+  }
+
+  private async settleRoundTimed(
+    ajo: string,
+    t: <T>(stage: string, fn: () => Promise<T>) => Promise<T>,
+  ): Promise<{ txHash: string }> {
     // HCU guard: contract in-tx auto-fills at most 3 missing members
     // (MAX_SETTLE_AUTO_FILLS); pre-fill the excess one tx each after
     // the deadline so settle cannot revert TooManyAutoFills.
-    if (this.missingMembersReader) {
-      const { missing, roundDeadline } = await this.missingMembersReader(ajo);
+    const reader = this.missingMembersReader;
+    if (reader) {
+      const { missing, roundDeadline } = await t("settle_read_missing", () => reader(ajo));
       const pastDeadline =
         roundDeadline !== undefined && BigInt(Math.floor(this.now() / 1000)) >= roundDeadline;
       if (pastDeadline && missing.length > 3) {
@@ -917,13 +990,24 @@ export class AjoBotRunner {
       }
     }
     let txHash = "";
-    await this.bots[0].enqueue("settleRound", async (signer, nonce) => {
-      const contract = this.connector.connectAjo(ajo, signer);
-      const tx = await contract.settleRound(this.ov(nonce, GAS_LIMITS.settleRound));
-      txHash = tx.hash;
-      return tx;
-    });
+    await t("settle_tx", () =>
+      this.bots[0].enqueue("settleRound", async (signer, nonce) => {
+        const contract = this.connector.connectAjo(ajo, signer);
+        const tx = await contract.settleRound(this.ov(nonce, GAS_LIMITS.settleRound));
+        txHash = tx.hash;
+        return tx;
+      }),
+    );
     return { txHash };
+  }
+
+  private reportStage(flow: string, stage: string, ajoAddress: string | undefined, ms: number, ok = true): void {
+    if (!this.timingSink) return;
+    try {
+      this.timingSink({ flow, stage, ...(ajoAddress ? { ajoAddress } : {}), ms, ok });
+    } catch {
+      /* timing must never fail a judge session */
+    }
   }
 
   private requireV2(fn: string): void {

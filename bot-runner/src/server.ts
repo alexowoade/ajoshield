@@ -24,6 +24,7 @@ import { loadBotKeystores } from "./keystore.js";
 import { SessionRateLimiter } from "./rateLimit.js";
 import { AjoBotRunner, BSC_TESTNET_CHAIN_ID, ajoCapabilities, durationsFromEnv, factoryAddressFromEnv, ethersConnector, loadArtifacts, readMissingMembers, type JudgeSession } from "./runner.js";
 import { createBalanceReader, createBscProvider, pickRpcUrl, resolveRpcUrls } from "./rpc.js";
+import { consoleTimingSink } from "./timing.js";
 
 export interface ServerDeps {
   runner: Pick<AjoBotRunner,"botAddresses"|"createJudgeSession"|"botSubmitRoundFromDeposit"|"settleRound">;
@@ -280,7 +281,9 @@ async function startServer():Promise<void>{
   const runner=new AjoBotRunner({bots:[BotTxQueue.fromLoadedBot(loaded[0]),BotTxQueue.fromLoadedBot(loaded[1]),BotTxQueue.fromLoadedBot(loaded[2])],
     tokenAddress,fhe,connector:ethersConnector(artifacts),ajoAbi:artifacts.ajoAbi,...durations,deadlineReader,
     missingMembersReader:async(a:string)=>caps.hasAutoFill?readMissingMembers(new Contract(a,artifacts.ajoAbi,provider) as never):{missing:[]},
-    factoryAddress:factoryAddressFromEnv(),factoryAbi:artifacts.factoryAbi});
+    factoryAddress:factoryAddressFromEnv(),factoryAbi:artifacts.factoryAbi,
+    // Per-stage seconds for judge wait analysis ([timing] lines).
+    timingSink:consoleTimingSink});
   // Balance reads rotate across all candidate endpoints on failure
   // (reads only); tx sending stays on the boot-picked provider.
   const balanceReader=createBalanceReader([rpcUrl,...resolveRpcUrls().filter(u=>u!==rpcUrl)]);
