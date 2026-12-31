@@ -44,6 +44,9 @@ export interface ServerDeps {
   sessionDurations?: { roundDuration: bigint; bondDuration: bigint };
   /** Refresh on-chain deadlines after settle (nulls on v1 ABI). */
   deadlineReader?: (ajoAddress:string)=>Promise<{bondDeadline?:bigint;roundDeadline?:bigint}>;
+  /** Deposit prewarm slot readiness for /api/health (public: bot
+   * addresses and booleans only, never handles or proofs). */
+  prewarmStatus?: ()=>{bot:string;minted:boolean;encryptedReady:boolean}[];
 }
 interface Stored { ajoAddress:string; judgeAddress:string; token:string;
   roundsSubmitted:Set<number>; inFlight:Set<string>; createdAt:number;
@@ -162,7 +165,8 @@ export function createJudgeApiServer(deps:ServerDeps):Server&{warmBalances():Pro
         try{const g=await gas();send(res,200,{ok:true,chainId:97,tokenAddress:deps.tokenAddress,bots:g.bots,
           balancesStale:g.balancesStale,balanceAgeMs:g.balanceAgeMs,...("balanceError" in g?{balanceError:g.balanceError}:{}),activeSessions:sessions.size,
           roundDuration:deps.sessionDurations?deps.sessionDurations.roundDuration.toString():null,
-          bondDuration:deps.sessionDurations?deps.sessionDurations.bondDuration.toString():null},cors);}
+          bondDuration:deps.sessionDurations?deps.sessionDurations.bondDuration.toString():null,
+          ...(deps.prewarmStatus?{prewarm:deps.prewarmStatus().map(p=>({bot:p.bot,minted:p.minted,encryptedReady:p.encryptedReady}))}:{})},cors);}
         catch(e){send(res,503,{ok:false,error:e instanceof Error?e.message:String(e)},cors);} return;
       }
       const jm=/^\/api\/jobs\/([0-9a-f]{32})$/.exec(pathname);
@@ -191,7 +195,8 @@ export function createJudgeApiServer(deps:ServerDeps):Server&{warmBalances():Pro
         const token=randomBytes(32).toString("hex");
         const jobId=startJob(token,async()=>{
           try{
-            const s=await deps.runner.createJudgeSession({judgeAddress});
+            // prepareBids: bot bids encrypt while the judge bonds (Step 2).
+            const s=await deps.runner.createJudgeSession({judgeAddress,prepareBids:bids});
             const stored:Stored={ajoAddress:s.ajoAddress,judgeAddress:s.judgeAddress,botAddresses:s.botAddresses,
               contributionTarget:s.contributionTarget.toString(),bondTarget:s.bondTarget.toString(),
               depositPerBot:s.depositPerBot.toString(),token,
@@ -290,7 +295,12 @@ async function startServer():Promise<void>{
   const server=createJudgeApiServer({runner,balanceReader,tokenAddress,
     roundReader:async(a)=>Number(await new Contract(a,artifacts.ajoAbi,provider).currentRound()),
     sessionDurations:durations,deadlineReader,
+    prewarmStatus:()=>runner.depositPrewarmer?.status()??[],
     corsOrigin:process.env.CORS_ORIGIN??"*",trustProxy:process.env.TRUST_PROXY==="true"});
+  // Pre-mint + pre-encrypt each bot's default deposit in the
+  // background so Step 1 skips the faucet tx and the encrypt wait.
+  // PREWARM=0 disables it (every session then runs the full flow).
+  if(process.env.PREWARM!=="0"){runner.startDepositPrewarm();console.log("[prewarm] deposit prewarm started (1 slot per bot)");}
   console.log(`[v2] durations round=${durations.roundDuration}s bond=${durations.bondDuration}s verifyPotFull=${caps.hasVerifyPotFull} deadlines=${caps.hasDeadlines}`);
   // Fill the balance cache before listening; a slow RPC here must
   // not block boot forever, health retries on its own after.

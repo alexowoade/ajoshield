@@ -54,7 +54,7 @@ in an external draft and rejected.
 npm install
 npm run check       # validate artifacts/ABI surface, unlocks nothing
 npm run typecheck
-npm test            # 54 unit tests: queue, keystore, adapter, runner, server, live-round helpers
+npm test            # unit tests: queue, keystore, adapter, runner, server, prewarm, timing, live-round helpers
 ```
 
 Live start (v2 contracts deployed 17 Dec, SDK wired 17 Dec):
@@ -120,6 +120,88 @@ in the judge browser.
   `0xf142594bfecf7f8879910c0cfab6c1a0f42128cf803c9111f655ffab6f802210`,
   recovered exactly 120/120 (see LIVE-ROUND.md). Browser bundle: `cd ../demo-ui && npm run build:live`
   builds 11MB IIFE, NOT load-tested; WASM/worker + COOP/COEP check pending.
+
+## Pre-warm and stage timing (bot API)
+
+Judge wait is cut without any contract change. A circle cannot be
+pre-built: `createCircle` fixes the member list, and the judge is in
+it. Two pieces of each bot's work are not tied to a circle, so the
+server does them before a judge arrives, and a third overlaps with
+the judge's own bonding:
+
+1. **Pre-mint.** `faucetMint(bot, 450)` per bot, confirmed in the
+   background (`src/prewarm.ts`, one slot per bot).
+2. **Pre-encrypt deposit.** The deposit proof is bound to
+   `(token, bot)` and verified by the token in
+   `confidentialTransferAndCall`, so any circle can receive it.
+   Step 1 then sends only `deploy/createCircle`, then per bot
+   `deposit` + `postBondFromDeposit`.
+3. **Bot bids encrypt while the judge bonds.** As soon as Step 1
+   returns the circle address, the server encrypts the 3 bot bids
+   bound to `(circle, bot)` and holds them in memory. Step 3 then
+   waits only for the 3 submit txs. Nothing is sent until the judge
+   asks for bot bids, and the on-chain calls are the same as before.
+
+Rules the pre-warm keeps:
+
+- **One mint per deposit.** AjoTestToken transfers are silent-zero
+  (short balance moves 0), so a slot is single-use and claimed whole;
+  two concurrent judges never share one. A session with no ready slot,
+  or a non-default deposit, runs the old inline mint + encrypt path.
+- **Spend bound.** A slot refills only after a session claims it, so
+  pre-warm spends what rate-limited sessions would have spent anyway,
+  plus one standing mint per bot (lost to a restart, harmless test
+  tokens). Failed mints back off 10s doubling to 5min and pause after
+  5 in a row; the next session re-arms them.
+- **Rate limits unchanged.** Server IP/wallet/global limits and the
+  runner session cap run before any slot is claimed.
+- **Privacy unchanged.** No new decryption, no ACL change. Bid values,
+  handles and proofs never reach logs or `/api/health`; health shows
+  only `{bot, minted, encryptedReady}` per bot.
+- **Queue order.** Pre-warm txs go through each bot's own nonce queue.
+  A judge arriving while a refill mint is pending waits for that one
+  tx. Refills start after a session's own txs.
+- **Shared bot keys.** Do not run scripts that spend bot token balance
+  beyond their own mints while the server is up: a slot's mint is
+  assumed still there.
+
+`PREWARM=0` disables steps 1 and 2 (step 3 always runs).
+
+### Proof expiry
+
+The FHEVM `InputVerifier` (`@fhevm/host-contracts-cleartext` 0.14.1,
+`contracts/InputVerifier.sol`) signs `CiphertextVerification(ctHandles,
+userAddress, contractAddress, contractChainId, extraData)` and checks
+only the signatures against the current coprocessor signer set plus
+the chain id. There is no timestamp or block number, so a proof does
+not expire with time. It becomes invalid if Zama rotates the signer
+set (`defineNewContext`). Handling:
+
+- Prepared encryptions older than 15 min are never handed out: deposits
+  re-encrypt in the background (the mint is kept), stale bids are
+  dropped and re-made at submit.
+- If a tx using a prepared proof reverts, it is retried once with a
+  fresh encryption. A revert changed nothing on chain, so this cannot
+  double-deposit; bids are also guarded by `AlreadySubmitted`.
+  Timeouts and RPC errors are not retried (the tx may have landed).
+  The inline path keeps its old no-retry behaviour.
+
+Not yet proven live: that the production chain-97 verifier matches
+the 0.14.1 source on this point. Before merge, run a hosted session
+whose prepared deposit proofs are over 10 minutes old and confirm the
+deposits land with no `_deposit_retry` line.
+
+### Stage timing logs
+
+`npm run server` prints one line per stage, for example
+`[timing] flow=session stage=bond_bot2 seconds=14.92 ajo=0x...`.
+Stages: `deploy_circle`, `bond_botN` with `_encrypt_deposit`,
+`_faucet` (inline path only), `_deposit`, `_post_bond`, plus
+`_prewarm_hit` / `_prewarm_hit_mint_only` markers, `session_total`;
+`prep_bid_botN_encrypt`, `bids_prepared_hit`, `bid_botN_encrypt`,
+`bid_botN_submit`, `bids_total`; `settle_read_missing`, `settle_tx`,
+`settle_total`; background `prewarm` mint and encrypt. The judge's own
+payout decryption runs in the browser and is not timed here.
 
 ## Render hosting (bot API)
 
